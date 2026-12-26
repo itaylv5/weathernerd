@@ -1,6 +1,8 @@
+__pycache__/
+_site/
+cities.gz
+dist/
 node_modules/
 out.js
-cities.gz
-weathernerd.html
 test/shots/
-__pycache__/
+weathernerd.html

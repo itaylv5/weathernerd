@@ -1,33 +1,31 @@
 # weathernerd: handoff
 
-Handoff date: 2026-12-26. Moved from a Claude chat. `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
+Updated 2026-12-26 (v0.2). `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
 
 ## 1. App overview
 
-- Live 3D Earth. Click or search any point to get current conditions, a 48 h chart, a ~10 day outlook, wind, and secondary stats (air quality, waves, CAPE, frostbite risk, daylight, nearest event).
-- Global layers: temperature, precipitation, wind, cloud, pressure, humidity, animated wind, rain radar, aurora, yesterday's satellite image. Event markers: quakes, storms with tracks, volcanoes, wildfires, other.
-- For: the owner's personal use, by someone who wants serious weather detail for anywhere, including remote Siberian mountain towns. "Not dumb": it should stay a real tool, not a toy.
-- The name is **weathernerd**, all lowercase.
-- State: v0.1. It builds, and the end-to-end script completes on desktop and phone viewports **against mocked feeds**. It has not been observed running on live forecast data.
+- Live 3D Earth. Click or search any point for current conditions, a draggable 48 h chart, a ~10 day outlook and secondary stats. Save places for quick access.
+- **Every place forecast is a blend** of up to nine national weather models (ECMWF, NOAA, DWD, Canada, Météo-France, UK Met Office, JMA, CMA, KMA; all through Open-Meteo) plus MET Norway. The panel lists what each one says and how far they agree.
+- Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
+- For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
 
-Live feed status when checked by opening the URLs in a browser on 2026-12-26:
+### Live feed status
+
+Checked 2026-12-26 by running the built file in Chromium from a `file://` page, so cross-origin access is confirmed too:
 
 | Feed | Result |
 |---|---|
-| Open-Meteo forecast (core feed) | **Never returned data**: one timeout, then "Daily API request limit exceeded" on a shared test IP |
-| NOAA aurora grid (`ovation_aurora_latest.json`) | **Never fetched** |
-| MET Norway (fallback) | **Never fetched** |
-| Open-Meteo geocoding, marine, air quality | Returned expected JSON |
-| USGS quakes, NASA EONET storms, NOAA Kp index | Returned expected JSON |
-| RainViewer index and a tile, NASA GIBS image, Esri tile | Returned expected data |
+| MET Norway, NOAA aurora and Kp, USGS, NASA EONET, RainViewer, Esri tiles | Work live in the app |
+| Open-Meteo geocoding, marine, air quality | Answer live and allow browser access |
+| **Open-Meteo forecast** (global colours, city labels, the national models in the blend) | **Not yet seen live**: this shared test address was over its daily limit. Model names, call costs and limits were read from Open-Meteo's source code |
 
-Those checks were page loads, so CORS from the app is `[UNVERIFIED]` for every feed, including from a `file://` page (origin `null`).
+MET Norway values in the app were compared with raw NOAA GFS files (AWS) for Oymyakon, Lisbon and Sydney at +0, 12, 24 and 36 h: temperatures within 2.4 °C, pressure within 6 hPa, wind within 3.1 m/s.
 
 ## 2. Stack and key dependencies
 
 - Vanilla JS, Three.js, custom GLSL. No framework, backend, database or auth.
 - Tested with Node 22.24.0, Python 3.13, Playwright 1.63.0 (Python) and Pillow 13. npm versions are pinned in `package.json`.
-- Output is one self-contained ~6.4 MB `weathernerd.html`. At runtime it needs only the feeds above, plus Google Fonts (falls back to system fonts).
+- Output is one self-contained ~7 MB `weathernerd.html`. At runtime it needs only the feeds above, plus Google Fonts (falls back to system fonts).
 
 ```bash
 npm install
@@ -36,7 +34,9 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 
 # tests
 pip install playwright pillow && playwright install chromium
-npm test             # about 2 min on a CPU-only machine; screenshots in test/shots/
+npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
+npm test             # unit tests, then six end-to-end scenarios in parallel (about 1 min)
+python3 test/e2e.py globe   # one scenario
 ```
 
 There is no dev server, watch mode, linter or type checker.
@@ -46,7 +46,8 @@ There is no dev server, watch mode, linter or type checker.
 - **Environment variables: none.** All feeds are keyless.
 - `weathernerd.html`, `out.js` and `cities.gz` are generated and gitignored. Edit `src/`, never the HTML output.
 - Don't develop inside a claude.ai artifact or chat preview: its content security policy blocks every feed. The app shows a "can't reach the live feeds" dialog there.
-- `three-globe` is a dependency only for its Earth textures; its code isn't used.
+- `three-globe` is a dependency only for its night image; its code isn't used.
+- `assets/earth-day.jpg` (4096x2048) is NASA Blue Marble (land, sea ice and topography, public domain), shaded and colour-graded by `tools/bake-earth.py`. Source images came from the franky-adl/threejs-earth repository; paths in the script need editing to rerun it.
 - The browser needs WebGL and `DecompressionStream`.
 - Tests use Chromium with SwiftShader, so their frame rate says nothing about real GPUs.
 - Client state: `localStorage` keys prefixed `wn.` (units, layer, toggles, camera, daily call count) and the IndexedDB database `weathernerd` (forecast grid). Clear both when testing first load.
@@ -55,11 +56,11 @@ There is no dev server, watch mode, linter or type checker.
 
 - **Single static file:** opens with a double-click, no hosting. Cost: a large file, and each user calls the feeds from their own IP.
 - **Shows existing forecast models rather than running one:** point values are model estimates, not station readings. The UI says so; keep that.
-- **Coarse global grid (8° lat × 7.5° lon, thinned near the poles, 768 points × 72 h):** sized for Open-Meteo's free limits of 600/min, 5,000/h and 10,000/day. The code assumes each location counts as one call `[UNVERIFIED]`.
-  - It loads in two halves about 62 s apart, refreshes after 3 h, and is cached in IndexedDB.
+- **Coarse global grid (8° lat × 7.5° lon, thinned near the poles, 768 points × 72 h):** sized for Open-Meteo's free limits of 600/min, 5,000/h and 10,000/day. Each location counts as one call.
+  - It refreshes after 3 h and is cached in IndexedDB.
   - Hourly data is fetched up front, so moving the time slider makes no requests.
 - **Local detail comes from per-point requests**, not from the grid. City-label temperatures are batched, cached for 1 h, and stop at about 8,200 estimated calls per day.
-- **MET Norway fallback** is reshaped into Open-Meteo's field names so there is one panel renderer. It has fewer fields, and local time is estimated from longitude.
+- **MET Norway** (one voice in the blend, and the fallback) is reshaped into Open-Meteo's field names so there is one panel renderer. It has fewer fields, and local time is estimated from longitude.
 - **Embedded list of ~107,500 places (population 1,000+)** drives labels and "12 km NE of X" names offline. Smaller villages come from the geocoding API.
 - **State** is module-level variables plus direct DOM rendering in one `main.js`. Fast to build, but the main maintainability cost.
 - **Radar and aurora are hidden when the slider is off "Now"**, because both are current-only data.
@@ -73,26 +74,39 @@ There is no dev server, watch mode, linter or type checker.
 - **Live lightning:** no free, open feed was identified, though no thorough search was done `[UNVERIFIED]`. CAPE is the stand-in; don't label it as lightning.
 - **Synthetic cloud detail** (noise added to the coarse grid): rejected because it would look like real data.
 
-## 6. Known bugs and incomplete parts
+## 6. v0.2 design notes and known gaps
 
-**Bugs found by reading the code, not yet fixed**
-- `loadGrid()`: if the second half fails, the retry about 70 s later refetches the first half too. Repeated failures can burn the daily allowance.
-- A reload before the second half finishes also refetches the whole grid, even though half is cached.
-- When grid loading fails but older data exists, the feed status can still say "updated".
-- After more than 40 failed close-up imagery tiles, imagery stops loading until the page is reloaded.
+**Files:** `src/main.js` (scene, feeds, panel), and pure, unit-tested modules: `geo.js`, `units.js`, `grid.js`, `metno.js`, `consensus.js`, `budget.js`.
+
+**Accuracy rules to keep**
+- Blend: numbers are the average with far outliers dropped; rain and snow are the plain average; sky is the most common answer; wind direction is a speed-weighted average. Daily highs and lows are blended from each source's own daily figure.
+- Open-Meteo's "best match" is not counted in the blend, because it reuses one of the same models. It supplies the fields only it has (visibility, UV, CAPE, snow depth).
+- Rain, snow and gusts are stamped at the END of their hour. MET Norway is shifted to match.
+- Every feed stores when its data was made. `SHELF` in `main.js` says how long that counts as current; after that it is shown as old. Radar disappears after 2 h, aurora after 3 h.
+- The time slider ends where the global forecast ends. If the whole grid is in the past, the colours are removed.
+- City-label temperatures are for now only, so they are hidden at other times and after 90 minutes.
+
+**Speed**
+- Nothing is drawn unless something calls `invalidate()` or is animating. Cap: 60 fps while moving, 30 otherwise and in Low power. Moving wind rests after 3 minutes without input.
+- The colour layer, including its smoothing, runs in a shader (`fieldMat`). `TIERS` lowers resolution and wind particles if frames stay slower than ~25 per second.
+- The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 480 calls a minute.
+
+**Crash report (2026-12-26):** the owner saw v0.2 crash after about a minute. It could not be reproduced: memory stayed flat over 75-125 s idle, zooming, and playing time. v0.2.1 cuts peak graphics memory (4K instead of 8K Earth, 1.5x pixel ratio cap, fewer tiles), handles a lost WebGL context, and starts in Low power after a crash. Whether that fixes it is `[UNVERIFIED]`.
+
+**Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 16.
 
 **Gaps**
-- The daily call count is an estimate kept per browser. It doesn't see other devices on the same IP or the server's own count.
-- Grid colors miss mountains and small storms; "most extreme" means among grid points only. Values beyond 80° latitude are held at the 80° row.
-- The test script has almost no assertions. It catches timeouts and crashes, but prints console errors without failing.
-- Performance on real phones and GPUs, and behavior in Safari and Firefox, are `[UNVERIFIED]`.
-- MET Norway's identification rules and Esri's tile terms for this use are `[UNVERIFIED]`.
+- City labels and global colours use one source (best match), so a label can differ from the blend until that place is opened.
+- The models share observations, and some share boundary data, so agreement is not proof. There are no station readings.
+- Air quality, waves, quakes, aurora and radar each come from a single source.
+- The call count is per browser; it can't see other devices on the same connection.
+- Real phones and GPUs, Safari and Firefox are `[UNVERIFIED]`. MET Norway asks apps to identify themselves; a `file://` page sends no useful origin `[UNVERIFIED]`. Esri's tile terms for this use are `[UNVERIFIED]`.
 
 **Licensing**
 - Open-Meteo's free tier is non-commercial, and RainViewer's is personal/educational with required attribution. Work use needs paid or alternative feeds. Keep the credits in the left panel.
 
-## 7. Next 3 milestones
+## 7. Next steps
 
-1. **Prove it on live data.** Open the built file on a normal connection and confirm every source under "All feeds live" connects. Check Open-Meteo, aurora and forced MET Norway fallback first. Compare three places (such as Oymyakon, a coastal city and a Southern Hemisphere city) with another forecast source. Record CORS results here.
-2. **Fix grid loading and quota use.** Resume from the cached half, retry only failed batches with backoff, and show stale data honestly. Compare actual usage with the one-call-per-location assumption.
-3. **Make it safe to change.** Split `main.js` into feeds, grid, globe and panel modules. Add real assertions to the end-to-end test, fail it on unexpected console errors, and unit-test unit conversion, sun position, grid interpolation and MET Norway reshaping.
+- Confirm the Open-Meteo parts on a normal connection: open a place and check that "Compare N forecasts" lists the national models, and that the global colours load.
+- Try it on a real laptop and phone, and in Safari and Firefox.
+- `main.js` still holds the scene, feeds and panel together. Split it further when next changing those parts.

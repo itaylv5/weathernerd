@@ -1,11 +1,12 @@
 {
   "name": "weathernerd",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "scripts": {
     "cities": "node prep.js",
     "build": "node prep.js && node build.js",
-    "test": "python3 test/e2e.py"
+    "test": "node --test test/unit.test.js && python3 test/e2e.py",
+    "test:unit": "node --test test/unit.test.js"
   },
   "devDependencies": {
     "all-the-cities": "3.1.0",

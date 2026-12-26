@@ -1,70 +1,90 @@
-from pathlib import Path
-ROOT=Path(__file__).resolve().parent.parent;OUT=ROOT/'test'/'shots';OUT.mkdir(exist_ok=True)
-import json,math,time,sys,io,random
-from urllib.parse import urlparse,parse_qs
-from playwright.sync_api import sync_playwright
-from PIL import Image,ImageDraw
-now=int(time.time());d0=now//86400*86400
-def wx(la,lo,h):
-    t=30*math.cos(math.radians(la*1.15))-8-(22 if 50<la<75 and 80<lo<150 else 0)+4*math.sin((h+lo/15)*.26)
-    w=6+5*math.sin(la*.11+lo*.05); return dict(temperature_2m=t,apparent_temperature=t-5,relative_humidity_2m=70,dew_point_2m=t-4,precipitation=max(0,2*math.sin(lo*.09+la*.13+h*.1)-1),precipitation_probability=40,snowfall=(.4 if t<0 and math.sin(lo*.09+la*.13+h*.1)>.5 else 0),weather_code=73 if t<0 else 61,cloud_cover=50+50*math.sin(lo*.07+la*.1),pressure_msl=1008+18*math.cos(la*.1+lo*.04+h*.05),wind_speed_10m=w,wind_direction_10m=(lo*2+la*3)%360,wind_gusts_10m=w*1.7,visibility=9000,cape=120,freezing_level_height=400,snow_depth=.34,uv_index=.3,is_day=1 if 8<=(h+lo/15)%24<=16 else 0,soil_temperature_0cm=t-2,wind_speed_180m=w*1.6,shortwave_radiation=20)
-calls=[]
-def handle(r):
-    u=r.request.url;h=urlparse(u).netloc;q={k:v[0] for k,v in parse_qs(urlparse(u).query).items()};H={'access-control-allow-origin':'*'}
-    calls.append(h)
-    J=lambda o:r.fulfill(status=200,headers=H,json=o)
-    if h=='api.open-meteo.com':
-        if MODE=='met': return r.fulfill(status=429,headers=H,json={"error":True,"reason":"Daily API request limit exceeded"})
-        out=[]
-        for la,lo in zip(q['latitude'].split(','),q['longitude'].split(',')):
-            la,lo=float(la),float(lo);o=dict(latitude=la,longitude=lo,elevation=741,utc_offset_seconds=36000,timezone_abbreviation='GMT+10')
-            if 'current' in q: x=wx(la,lo,(now-d0)/3600);o['current']={k:x[k] for k in q['current'].split(',')}|{'time':now}
-            if 'hourly' in q:
-                P=24*int(q.get('past_days',0));n=int(q['forecast_days'])*24+P;ts=[d0-P*3600+3600*k for k in range(n)];X=[wx(la,lo,k-P) for k in range(n)];o['hourly']={'time':ts}|{v:[x[v] for x in X] for v in q['hourly'].split(',')}
-            if 'daily' in q:
-                n=11;D=[d0-86400-36000+86400*k for k in range(n)];o['daily']=dict(time=D,weather_code=[73,3,0,2,71,61,95,45,1,75,80],temperature_2m_max=[-38+k for k in range(n)],temperature_2m_min=[-50+k*1.3 for k in range(n)],precipitation_sum=[k*.4 for k in range(n)],precipitation_probability_max=[40]*n,snowfall_sum=[k*.3 for k in range(n)],wind_speed_10m_max=[8]*n,wind_gusts_10m_max=[15]*n,wind_direction_10m_dominant=[90]*n,sunrise=[t+36000 for t in D],sunset=[t+54000 for t in D],uv_index_max=[.4]*n)
-            out.append(o)
-        return J(out if len(out)>1 else out[0])
-    if h=='api.met.no':
-        T=[]
-        for k in range(100): T.append(dict(time=time.strftime('%Y-%m-%dT%H:00:00Z',time.gmtime(now+3600*(k if k<50 else 50+(k-50)*6)-now%3600)),data=dict(instant=dict(details=dict(air_temperature=-40+k*.1,wind_speed=3,wind_from_direction=90,relative_humidity=70,dew_point_temperature=-44,cloud_area_fraction=30,air_pressure_at_sea_level=1020)),**{('next_1_hours' if k<50 else 'next_6_hours'):dict(summary=dict(symbol_code='lightsnow'),details=dict(precipitation_amount=.2))})))
-        return J(dict(geometry=dict(coordinates=[1,2,741]),properties=dict(timeseries=T)))
-    if 'air-quality' in h: return J(dict(current=dict(us_aqi=36,pm2_5=3.8,pm10=4,dust=0,ozone=71,nitrogen_dioxide=2)))
-    if 'marine' in h: return J(dict(current=dict(wave_height=None,wave_period=None)))
-    if 'geocoding' in h: return J(dict(results=[dict(name='Oymyakon',latitude=63.46217,longitude=142.7949,country='Russia',admin1='Sakha',population=800)]))
-    if 'usgs' in h:
-        random.seed(3);return J(dict(features=[dict(properties=dict(type='earthquake',mag=2.5+random.random()**2*4,place='77 km WNW of Diego de Almagro, Chile',time=(now-5000*k)*1000,tsunami=0,felt=3,url='https://earthquake.usgs.gov/x'),geometry=dict(coordinates=[random.choice([140,-70,120,160])+random.random()*12,random.random()*90-40,33])) for k in range(45)]))
-    if 'eonet' in h:
-        t=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now-9000));random.seed(5)
-        if 'wildfires' in u: E=[('wildfires','Wildfires','Wildfire %d'%k,[[-100+random.random()*20,30+random.random()*15]],550,'acres') for k in range(80)]
-        else: E=[('severeStorms','Severe Storms','Tropical Cyclone 08P',[[128+k*.9,10+k*.8] for k in range(9)],65,'kts'),('volcanoes','Volcanoes','Sheveluch Volcano, Russia',[[161.36,56.65]],None,None),('seaLakeIce','Sea and Lake Ice','Iceberg A81',[[-40,-65]],400,'NM^2')]
-        return J(dict(events=[dict(title=n,link='https://eonet',categories=[dict(id=c,title=C)],sources=[],geometry=[dict(date=t,type='Point',coordinates=p,magnitudeValue=m,magnitudeUnit=mu) for p in g]) for c,C,n,g,m,mu in E]))
-    if h=='api.rainviewer.com': return J(dict(host='https://tilecache.rainviewer.com',radar=dict(past=[dict(time=now-now%600,path='/v2/radar/abc')])))
-    if 'ovation' in u: return J(dict(coordinates=[[lo,la,max(0,40-abs(la-68)*5)] for lo in range(360) for la in range(-90,91)]))
-    if 'k-index' in u: return J([dict(time_tag='x',Kp=2.33)])
-    def img(im,f='PNG'):
-        b=io.BytesIO();im.save(b,f);r.fulfill(status=200,headers=H|{'content-type':'image/'+f.lower()},body=b.getvalue())
-    if 'tilecache' in h:
-        im=Image.new('RGBA',(512,512));z,x,y=map(int,u.split('/512/')[1].split('/')[:3])
-        if (x,y) in((6,3),(2,3)): ImageDraw.Draw(im).ellipse((250,250,290,275),fill=(0,120,200,255))
-        return img(im)
-    if 'arcgis' in h:
-        z=int(u.split('/')[-3]);im=Image.new('RGB',(256,256),(90,100,70));D=ImageDraw.Draw(im);D.rectangle((0,0,255,255),outline=(130,140,110));D.text((100,120),'/'.join(u.split('/')[-3:]),fill='white');return img(im,'JPEG')
-    if 'gibs' in h: return img(Image.new('RGB',(64,32),(120,130,150)),'JPEG')
-    r.abort()
-MODE='ok'
-with sync_playwright() as p:
-    b=p.chromium.launch(args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])
-    c=b.new_context(viewport=dict(width=1360,height=800),locale='en-US',timezone_id='America/New_York');pg=c.new_page();errs=[]
-    pg.on('pageerror',lambda e:errs.append(str(e)));pg.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
-    pg.route(lambda u:u.startswith('http'),handle);pg.set_default_timeout(90000)
-    F=(ROOT/'weathernerd.html').as_uri()
-    def shot(n): pg.screenshot(path=str(OUT/n),timeout=120000)
-    pg.goto(F);pg.wait_for_selector('body.ready');pg.wait_for_function("document.querySelectorAll('#extremes button').length==4");pg.wait_for_timeout(9000);shot('a.png')
-    pg.fill('#q','oymyak');pg.wait_for_timeout(1500);pg.keyboard.press('Enter');pg.wait_for_timeout(9000);print(errs[:5],pg.inner_text('#body')[:300]);pg.wait_for_selector('.week',timeout=20000);pg.wait_for_timeout(9000);shot('b.png')
-    print(pg.inner_text('#body')[:1500]);pg.evaluate("document.querySelector('#panel').scrollTop=560");shot('c.png')
-    pg.click('#layers [data-k=rain]');pg.click('#units');pg.evaluate("t=>{const e=document.querySelector('#time');e.value=20;e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))}",1);pg.click('#zout');pg.wait_for_timeout(1500);pg.click('#zout');pg.evaluate("document.querySelector('#panel').scrollTop=0");pg.wait_for_timeout(5000);shot('d.png')
-    pg.click('#layers [data-k=none]');pg.click('#nowb');pg.wait_for_timeout(1000);pg.evaluate("__wn.flyTo(20,125,1.3)");pg.click('#close');pg.wait_for_timeout(6000);pg.click('.lab.ev span >> nth=0',force=True);pg.wait_for_selector('.event');pg.wait_for_timeout(3000);shot('d.png');print(pg.inner_text('.event'));pg.click('#close');pg.click('#kinds label:has([data-k=sat])');pg.wait_for_timeout(1500);print('SAT',pg.inner_text('#toast'));pg.mouse.click(700,330);pg.wait_for_selector('.week');print('CLICK',pg.inner_text('#body h1'),pg.evaluate("location.hash"))
-    c2=b.new_context(viewport=dict(width=390,height=844),device_scale_factor=2,has_touch=True);pg=c2.new_page();pg.on('pageerror',lambda e:errs.append(str(e)));MODE='met';pg.route(lambda u:u.startswith('http'),handle);pg.set_default_timeout(90000)
-    pg.goto(F);pg.wait_for_selector('body.ready');pg.wait_for_timeout(6000);shot('e.png');pg.touchscreen.tap(200,350);pg.wait_for_selector('.week');pg.wait_for_timeout(5000);shot('f.png');print(pg.inner_text('.src'),pg.inner_text('.hero'))
-    from collections import Counter;print(Counter(calls));print(errs[:10])
+"""End-to-end checks against mocked feeds. Scenarios are independent; with no arguments they all run in parallel."""
+import subprocess, sys, tempfile, time
+import mock
+from playwright.sync_api import sync_playwright, expect
+
+F = (mock.ROOT / 'weathernerd.html').as_uri(); ALLOWED = []; PROFILE = ''  # a real profile directory for scenarios about cached data
+GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+
+def open_page(b, errs, init='', **kw):
+    kw = ({'viewport': dict(width=1100, height=720), 'locale': 'en-US', 'timezone_id': 'America/New_York'} | kw); c = PROFILE and b.browser_type.launch_persistent_context(PROFILE, args=GL, **kw) or b.new_context(**kw); pg = c.new_page()
+    if init: pg.add_init_script(init)
+    pg.on('pageerror', lambda e: errs.append('PAGE ' + str(e)))
+    pg.on('console', lambda m: errs.append(m.text + ' ' + (m.location or {}).get('url', '')) if m.type == 'error' or 'INVALID' in m.text else None)
+    pg.route(lambda u: u.startswith('http'), mock.handle); pg.set_default_timeout(45000); pg.goto(F); pg.wait_for_selector('body.ready'); return pg
+shot = lambda pg, n: pg.screenshot(path=str(mock.OUT / n), timeout=60000)
+def eq(a, b, m): assert a == b, f'{m}: got {a!r}, wanted {b!r}'
+LOW = "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','true')"
+
+def desktop(b, errs):  # the main path: search, blend, chart, units, saved places
+    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate')
+    expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
+    pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_selector('.cmp', state='attached')
+    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_be_hidden(); expect(pg.locator('#body dl')).to_be_hidden(); pg.click('text=Compare 8 forecasts'); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired, one empty)')
+    eq(pg.inner_text('.cmp .mid th'), 'Blend of 8', 'blend label'); assert pg.inner_text('.cmp .mid td >> nth=0')[:-1] in pg.inner_text('.hero strong'), 'big number is the blend'
+    assert 'far' in (pg.locator('.cmp tr', has_text='CMA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
+    pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; x = lambda f: b0['x'] + b0['width'] * f
+    pg.mouse.move(x(.05), y); pg.mouse.down(); pg.mouse.move(x(.3), y, steps=4); pg.mouse.move(x(.5), y, steps=4); pg.mouse.up(); pg.wait_for_timeout(300)
+    off = pg.evaluate('__wn.offset'); assert 21 < off < 25, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#tlabel')).to_contain_text('your time')
+    expect(pg.locator('.lab.city b')).to_have_count(0, timeout=5000)
+    pg.click('#save'); expect(pg.locator('#saved')).to_contain_text('Oymyakon'); pg.click('#units'); expect(pg.locator('.hero strong')).to_contain_text('°C'); pg.keyboard.press('Escape'); expect(pg.locator('#panel')).to_be_hidden()
+    pg.click('#nowb'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_selector('.cmp', state='attached'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
+
+def globe(b, errs):  # layers, events, smooth zoom, satellite, clicking the map; idle means no redraws
+    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid && document.querySelectorAll('.lab.city').length>3")
+    px = "(()=>{const b=new Uint8Array(4);__wn.renderer.readRenderTargetPixels(__wn.FIELD,512,256,1,1,b);return [...b].join()})()"; seen = set()
+    for k in ('temp', 'wind', 'press', 'humid'): pg.click(f'#layers [data-k={k}]'); pg.wait_for_timeout(150); seen.add(pg.evaluate(px))
+    eq(len(seen), 4, 'each layer paints its own colours')
+    a0 = pg.evaluate('__wn.view.alt'); pg.mouse.move(600, 330); pg.mouse.wheel(0, -120); pg.wait_for_function(f'__wn.view.alt<{a0*.8}')
+    pg.wait_for_timeout(2500); n = pg.evaluate('__wn.draws'); pg.wait_for_timeout(2500); n = pg.evaluate('__wn.draws') - n; assert n <= 2, f'{n} redraws while idle in low power'
+    pg.click('#d1 summary'); pg.click('#kinds label:has([data-k=sat])'); expect(pg.locator('#toast')).to_contain_text('NOAA-20'); pg.click('#kinds label:has([data-k=sat])')
+    pg.evaluate('__wn.flyTo(20,125,1.3)'); pg.wait_for_timeout(4500); pg.locator('.lab.ev span').first.click(force=True); expect(pg.locator('.event')).to_contain_text('Tropical Cyclone 08P'); pg.click('#close')
+    pg.evaluate('__wn.flyTo(20,125,.2)'); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.mesh)'); pg.wait_for_timeout(1500); shot(pg, 'close.png')
+    pg.mouse.click(600, 330); pg.wait_for_selector('.week'); assert pg.evaluate('location.hash').startswith('#')
+
+def phone(b, errs):  # Open-Meteo has hit its limit: MET Norway carries on and the page says so
+    mock.MODE = 'met'; ALLOWED.append('429')
+    pg = open_page(b, errs, viewport=dict(width=390, height=844), device_scale_factor=2, has_touch=True)
+    pg.wait_for_timeout(1500); pg.touchscreen.tap(200, 350); pg.wait_for_selector('.week'); expect(pg.locator('.src')).to_contain_text('MET Norway'); expect(pg.locator('#body')).to_contain_text('one source')
+    expect(pg.locator('#gnote')).to_contain_text('No global colors right now'); expect(pg.locator('#feeds')).to_contain_text('free limit reached'); shot(pg, 'phone.png')
+
+def offline(b, errs):  # every forecast service down
+    mock.MODE = 'none'; ALLOWED.extend(['429', '503']); pg = open_page(b, errs, LOW); pg.evaluate("__wn.openPoint(10,10)"); expect(pg.locator('#body')).to_contain_text('No forecast service answered')
+    mock.MODE = 'ok'; pg.click('#retry'); pg.wait_for_selector('.cmp', state='attached')
+
+def resume(b, errs):  # one failed batch: only the missing batches are fetched again, even after a reload
+    mock.MODE = 'gridfail'; ALLOWED.append('503'); pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.feeds['Global forecast']?.state=='bad'"); first = len(mock.gridcalls); eq(first, 5, 'first burst stays under the per-minute cap')
+    pg.wait_for_timeout(500); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.wait_for_function('__wn.gridSaved'); eq(len(mock.gridcalls), 9, 'grid requests in total'); eq(len(set(mock.gridcalls)), 8, 'distinct batches')
+    pg.reload(); pg.wait_for_function('__wn.grid?.full'); pg.wait_for_timeout(1000); eq(len(mock.gridcalls), 9, 'cached grid is reused')
+
+def old(b, errs):  # a day later with the grid service down: colours are marked old, time stops where the data stops, then colours go
+    pg = open_page(b, errs, LOW); pg.wait_for_function('__wn.grid'); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.wait_for_function('__wn.gridSaved')
+    H = 36e5; at = pg.evaluate('__wn.grid.t0*1000'); mock.MODE = 'none'; ALLOWED.extend(['429', '503'])
+    shift = lambda h: "(()=>{const N=Date.now.bind(Date),D=Date,o=%d-N();Date.now=()=>N()+o;window.Date=class extends D{constructor(...a){a.length?super(...a):super(N()+o)}}})()" % (at + h * H)
+    p2 = pg.context.new_page(); p2.set_default_timeout(45000); p2.add_init_script(shift(40)); p2.route(lambda u: u.startswith('http'), mock.handle); p2.goto(F); p2.wait_for_selector('body.ready'); p2.wait_for_function('__wn.grid')
+    expect(p2.locator('#gnote')).to_contain_text('Old data'); m = float(p2.get_attribute('#time', 'max')); assert 30 < m <= 31, m
+    p2.evaluate("(()=>{const e=document.querySelector('#time');e.value=47;e.dispatchEvent(new Event('change'))})()"); assert p2.evaluate('__wn.offset') <= 31
+    expect(p2.locator('#live')).not_to_contain_text('All'); shot(p2, 'old.png')
+    p3 = pg.context.new_page(); p3.set_default_timeout(45000); p3.add_init_script(shift(90)); p3.route(lambda u: u.startswith('http'), mock.handle); p3.goto(F); p3.wait_for_selector('body.ready'); p3.wait_for_timeout(2500); assert not p3.evaluate('!!__wn.grid'), 'a forecast that has run out must not be shown'
+
+def crash(b, errs):  # the browser takes the graphics away, then the tab dies: the page recovers and starts lighter
+    ALLOWED.append('does not belong to this context')  # three.js tidying up objects of the lost context
+    pg = open_page(b, errs); pg.wait_for_function('__wn.grid'); pg.evaluate("__wn.flyTo(40,-100,.3)"); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.mesh)')
+    pg.evaluate("(()=>{window.x=__wn.renderer.getContext().getExtension('WEBGL_lose_context');x.loseContext()})()"); expect(pg.locator('#toast')).to_contain_text('save memory'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'low power')
+    pg.wait_for_timeout(500); n = pg.evaluate('__wn.draws'); pg.evaluate('x.restoreContext()'); pg.wait_for_function(f'__wn.draws>{n}+3 && [...__wn.tiles.values()].some(t=>t.mesh)'); shot(pg, 'restored.png')
+    pg.evaluate("localStorage['wn.low']='false'"); pg.reload(); pg.wait_for_selector('body.ready'); eq(pg.evaluate("localStorage['wn.low']"), 'false', 'an ordinary reload is not a crash')
+    pg.evaluate("addEventListener('pagehide',()=>sessionStorage.setItem('wn.open','1'))"); pg.reload(); expect(pg.locator('#toast')).to_contain_text('closed unexpectedly'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'starts light after a crash')
+
+ALL = dict(crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+if __name__ == '__main__':
+    if len(sys.argv) == 2:
+        errs = []; t = time.time()
+        if sys.argv[1] in ('resume', 'old'): PROFILE = tempfile.mkdtemp()
+        with sync_playwright() as p: ALL[sys.argv[1]](p.chromium.launch(args=GL), errs)
+        errs = [e for e in errs if 'fonts.googleapis' not in e and not ('400' in e and 'models=' in e) and not any(a in e for a in ALLOWED)]
+        assert not errs, errs[:5]; print(f'ok   {sys.argv[1]} ({time.time() - t:.0f} s)'); sys.exit()
+    todo = list(ALL); bad = 0; run = []
+    while todo or run:  # three at a time: software rendering is heavy on the CPU
+        while todo and len(run) < 3: n = todo.pop(0); run.append((n, subprocess.Popen([sys.executable, __file__, n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)))
+        n, pr = run.pop(0); out = pr.communicate()[0]; bad += pr.returncode != 0; print(out.strip() if not pr.returncode else f'FAIL {n}\n{out[-1500:]}', flush=True)
+    sys.exit(bad and 1)

@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { sunAt, toLL, km, chill, hourIndex } from '../src/geo.js';
+import { T, W, P, Pr, setImperial } from '../src/units.js';
+import { JOBS, HALF, HRS, NX, NY, LAST, newRaw, applyBatch, fillGrid, halfDone, canResume, slice, sample, hoursLeft, utcDay } from '../src/grid.js';
+import { reshapeMet, symbolCode } from '../src/metno.js';
+import { center, direction, commonest, blend, opinions, splitModels, BV, MODELS } from '../src/consensus.js';
+import { makeBudget, retryDelay } from '../src/budget.js';
+
+const near = (a, b, e = .01) => assert.ok(Math.abs(a - b) <= e, `${a} is not within ${e} of ${b}`);
+const DAY = Date.UTC(2026, 11, 26), t0 = DAY / 1e3;
+
+test('units', () => {
+  setImperial(true); assert.equal(T(-40), '−40°F'); assert.equal(T(-.2, false), '32°'); assert.equal(W(10), '22 mph'); assert.equal(Pr(1013.25), '29.92 inHg'); assert.equal(P(25.4), '1.00 in');
+  setImperial(false); assert.equal(T(-.3), '0°C'); assert.equal(W(10), '36 km/h'); assert.equal(T(null), '–');
+});
+test('sun position', () => {
+  let [lat, lon] = toLL(sunAt(Date.UTC(2026, 5, 21, 12))); near(lat, 23.43, .05); near(lon, 0, 1);
+  [lat, lon] = toLL(sunAt(Date.UTC(2026, 11, 21, 0))); near(lat, -23.43, .05); near(Math.abs(lon), 180, 1.5);
+});
+test('distance and wind chill', () => { near(km(51.5, -.12, 40.71, -74), 5567, 15); near(chill(-20, 30 / 3.6), -32.6, .2); });
+
+const reply = (n, f = () => 5, start = t0) => JOBS[n].map(([j, i]) => ({ hourly: { time: Array.from({ length: HRS }, (_, h) => start + h * 3600), temperature_2m: Array.from({ length: HRS }, (_, h) => f(j, i, h)), precipitation: Array(HRS).fill(0), snowfall: Array(HRS).fill(0), wind_speed_10m: Array(HRS).fill(10), wind_direction_10m: Array(HRS).fill(270), cloud_cover: Array(HRS).fill(1), pressure_msl: Array(HRS).fill(1000), relative_humidity_2m: Array(HRS).fill(50) } }));
+test('grid: batches cover 768 points once', () => { const s = new Set(JOBS.flat().map(String)); assert.equal(JOBS.flat().length, 768); assert.equal(s.size, 768); });
+test('grid: half load fills gaps, full load is exact, wind points the right way', () => {
+  const raw = newRaw(DAY), f = (j, i, h) => j + h; for (let n = 0; n < HALF; n++) applyBatch(raw, n, reply(n, f));
+  assert.ok(halfDone(raw) && !raw.full); let g = fillGrid(raw); assert.ok(!g.f.t.some(Number.isNaN));
+  for (let n = HALF; n < JOBS.length; n++) applyBatch(raw, n, reply(n, f)); assert.ok(raw.full); g = fillGrid(raw);
+  const s = slice(g, 't', 10.5); near(sample(s, -80 + 8 * 7, 33), 7 + 10.5); near(sample(slice(g, 'u', 0), 0, 0), 10); near(sample(slice(g, 'v', 0), 0, 0), 0);
+  near(sample(slice(g, 't', 500), 0, 0), 10 + LAST); near(hoursLeft(g, DAY + 24 * 36e5), 47); assert.ok(hoursLeft(g, DAY + 80 * 36e5) < 0);
+});
+test('grid: resume rules', () => {
+  const r = newRaw(DAY + 1000); assert.ok(applyBatch(r, 0, reply(0))); assert.equal(utcDay(DAY + 5), t0);
+  assert.ok(canResume(r, DAY + 36e5)); assert.ok(!canResume(r, DAY + 4 * 36e5)); assert.ok(!canResume(r, DAY - 1000));
+  assert.equal(applyBatch(r, 1, reply(1, undefined, t0 + 86400)), false); assert.equal(r.done[1], false);
+});
+
+const met = () => ({ geometry: { coordinates: [0, 0, 700] }, properties: { timeseries: [0, 1, 2, 3, 9, 15].map((h, n) => ({ time: new Date(DAY + h * 36e5).toISOString(), data: { instant: { details: { air_temperature: h, wind_speed: 2, wind_from_direction: h < 9 ? 350 : 10, relative_humidity: 50 } }, ...(h < 3 ? { next_1_hours: { summary: { symbol_code: 'rain' }, details: { precipitation_amount: n + 1 } } } : h < 15 ? { next_6_hours: { summary: { symbol_code: 'lightsnow' }, details: { precipitation_amount: 6 } } } : {}) } })) } });
+test('MET Norway: rain is stamped at the end of its hour, gaps are interpolated, last hour is the real end', () => {
+  const D = reshapeMet(met(), { lat: 0, lon: 0 }, DAY + 1.5 * 36e5), h = D.h;
+  assert.equal(h.time.length, 15); h.time.forEach((t, i) => assert.equal(t, t0 + i * 3600)); assert.deepEqual(h.precipitation.slice(0, 6), [null, 1, 2, 3, 1, 1]);
+  h.temperature_2m.forEach((v, i) => near(v, i)); near(h.wind_direction_10m[6], 0); assert.equal(D.cur.time, t0 + 3600); assert.equal(D.off, 0); assert.equal(reshapeMet(met(), { lat: 38.7, lon: -9.1 }, DAY, { utc_offset_seconds: 0, timezone_abbreviation: 'GMT' }).tz, 'GMT'); assert.equal(symbolCode('heavyrainshowers_day'), 82); assert.equal(symbolCode('partlycloudy_night'), 2);
+});
+
+test('blend: average, outliers, most common sky, circular wind', () => {
+  near(center([1, 2, 3]), 2); near(center([1, 2, 3, 2, 30], 3), 2); near(center([0, 0, 0, 0, 10], Infinity), 2); assert.equal(center([null, undefined]), null);
+  near(center([-10, -8, -9, -5.9], 3), -8.225, .001); near(direction([350, 10], [5, 5]) % 360, 0, 1e-6); assert.equal(direction([0, 180], [5, 5]), null);
+  assert.equal(commonest([61, 63, 3, 0, 61]), 61); assert.equal(commonest([0, 1, 1, 3]), 1); assert.equal(commonest([null]), null);
+});
+const series = (name, T, wet = 0, n = 72) => { const h = { time: Array.from({ length: n }, (_, i) => t0 + i * 3600) }; for (const v of BV) h[v] = Array(n).fill(v === 'temperature_2m' ? T : v === 'precipitation' ? wet : v === 'weather_code' ? (wet ? 61 : 0) : 1); return { name, h }; };
+const base = () => ({ h: { ...series('b', 99).h, uv_index: Array(72).fill(2) }, cur: { is_day: 1, temperature_2m: 99 }, d: { time: [t0, t0 + 86400, t0 + 172800], temperature_2m_max: [99, 99, 99], temperature_2m_min: [99, 99, 99], precipitation_sum: [9, 9, 9], snowfall_sum: [0, 0, 0], wind_speed_10m_max: [1, 1, 1], wind_gusts_10m_max: [1, 1, 1], weather_code: [3, 3, 3] } });
+test('blend: replaces the base numbers hourly and daily, and copes with short forecasts', () => {
+  const B = blend(base(), [series('a', 1), series('b', 3, 1), series('c', 2, 0, 30)]);
+  near(B.h.temperature_2m[5], 2); near(B.h.temperature_2m[50], 2); assert.equal(B.h.count[5], 3); assert.equal(B.h.count[50], 2); assert.equal(B.h.uv_index[5], 2);
+  near(B.d.temperature_2m_max[0], 2); assert.deepEqual(B.d.count, [3, 2, 2]); near(B.d.precipitation_sum[1], 12, .6); assert.equal(B.d.weather_code[0], 0); assert.equal(B.cur.temperature_2m, undefined);
+  assert.equal(blend(base(), [series('a', 1)]).h.temperature_2m[0], 99);
+});
+test('opinions: agreement levels and coverage', () => {
+  const ok = opinions([series('a', 1), series('b', 1.5)], t0 + 3600); assert.equal(ok.worst, 0); assert.equal(ok.of, 2); assert.equal(ok.wet, 0);
+  assert.equal(opinions([series('a', 1), series('b', 9)], t0).worst, 2); assert.equal(opinions([series('a', 1), series('b', 9)], t0 + 90 * 3600), null); assert.equal(opinions([series('a', 1)], t0), null);
+});
+test('split a multi-model reply, skipping empty models', () => {
+  const [x, y] = Object.keys(MODELS), l = splitModels({ hourly: { time: [1, 2], [`temperature_2m_${x}`]: [1, 2], [`temperature_2m_${y}`]: [null, null] } }); assert.equal(l.length, 1); assert.deepEqual(l[0].h.precipitation, [null, null]);
+});
+test('call budget and back-off', () => {
+  let now = DAY; const m = {}, b = makeBudget({ get: (k, d) => m[k] ?? d, set: (k, v) => { m[k] = v; } }, () => now);
+  for (let i = 0; i < 5; i++) { assert.equal(b.wait(96), 0); b.spend(96); } assert.ok(b.wait(96) > 59000); now += 61000; assert.equal(b.wait(96), 0); assert.equal(b.today(), 480); now += 864e5; assert.equal(b.today(), 0);
+  assert.equal(retryDelay({ message: 'Daily API request limit exceeded' }, 0), 36e5); assert.equal(retryDelay({ status: 429, message: '' }, 0), 65000); assert.equal(retryDelay({ message: 'x' }, 1), 30000); assert.equal(retryDelay({ message: 'x' }, 50), 6e5);
+});
+test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourIndex(h, 25), 1); assert.equal(hourIndex(h, 5), 0); assert.equal(hourIndex(h, 99), 2); });
