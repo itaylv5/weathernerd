@@ -1,0 +1,6 @@
+node_modules/
+out.js
+cities.gz
+weathernerd.html
+test/shots/
+__pycache__/
