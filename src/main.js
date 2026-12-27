@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mesh as topoMesh } from 'topojson-client';
 import world from 'world-atlas/countries-50m.json';
+import { redraw } from './borders.js';
 import { D2R, R2D, clamp, lerp, wrap, pos, toLL, km, bearing, compass, ok, chill, coord, hourIndex, sunAt, moon } from './geo.js';
 import { imperial, setImperial, T, W, P, Sn, Hg, Hg0, Dist, Pr, WMO, icon, aqiWord, beaufort } from './units.js';
 import { NX, NY, GV, HALF, JOBS, rowStep, newRaw, halfDone, utcDay, canResume, applyBatch, fillGrid, hoursIn, hoursLeft, slice, sample } from './grid.js';
@@ -149,9 +150,9 @@ const fieldM = overlay(1.0006, 50), radarM = overlay(1.0007, 52, 'c.a*op', MERC)
 fieldM.visible = radarM.visible = auroraM.visible = false;
 
 function addBorders() {
-  const m = topoMesh(world, world.objects.countries), v = new THREE.Vector3(); let n = 0; for (const l of m.coordinates) n += l.length - 1;
+  const lines = redraw(topoMesh(world, world.objects.countries).coordinates), v = new THREE.Vector3(); let n = 0; for (const l of lines) n += l.length - 1;
   const a = new Float32Array(n * 6); let k = 0;
-  for (const l of m.coordinates) for (let i = 1; i < l.length; i++) { pos(l[i - 1][1], l[i - 1][0], 1.0009, v).toArray(a, k); pos(l[i][1], l[i][0], 1.0009, v).toArray(a, k + 3); k += 6; }
+  for (const l of lines) for (let i = 1; i < l.length; i++) { pos(l[i - 1][1], l[i - 1][0], 1.0009, v).toArray(a, k); pos(l[i][1], l[i][0], 1.0009, v).toArray(a, k + 3); k += 6; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
   const s = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .34, depthWrite: false })); s.renderOrder = 56; scene.add(s); invalidate();
 }

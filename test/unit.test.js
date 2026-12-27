@@ -68,3 +68,13 @@ test('call budget and back-off', () => {
   assert.equal(retryDelay({ message: 'Daily API request limit exceeded' }, 0), 36e5); assert.equal(retryDelay({ status: 429, message: '' }, 0), 65000); assert.equal(retryDelay({ message: 'x' }, 1), 30000); assert.equal(retryDelay({ message: 'x' }, 50), 6e5);
 });
 test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourIndex(h, 25), 1); assert.equal(hourIndex(h, 5), 0); assert.equal(hourIndex(h, 99), 2); const H = { time: [0, 1, 2, 3].map(x => 1e9 + x * 3600) }; for (const [t, i] of [[-5, 0], [0, 0], [3599, 0], [3600, 1], [9000, 2], [10800, 3], [1e6, 3]]) assert.equal(hourIndex(H, 1e9 + t), i); });
+
+test('borders: Israel includes Jerusalem, neighbouring towns stay where they were', async () => {
+  const { createRequire } = await import('node:module'), R = createRequire(import.meta.url), { feature, mesh } = R('topojson-client'), w = R('world-atlas/countries-50m.json'), { redraw } = await import('../src/borders.js');
+  const before = mesh(w, w.objects.countries).coordinates, after = redraw(before); assert.equal(after.filter((l, i) => l !== before[i]).length, 1, 'exactly one border line changes');
+  const ring = n => { const g = feature(w, w.objects.countries.geometries.find(x => x.properties.name === n)).geometry; return g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(p => p[0]); };
+  const inside = ([x, y], r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+  const has = (n, p) => redraw(ring(n)).some(r => inside(p, r));
+  for (const [k, p] of Object.entries({ Jerusalem: [35.2163, 31.769], 'West Jerusalem': [35.2196, 31.782], 'Old City': [35.2342, 31.7767], 'East Jerusalem': [35.2339, 31.7834], 'Mevasseret Zion': [35.1507, 31.8019], 'Tel Aviv': [34.79, 32.08] })) { assert.ok(has('Israel', p), k); assert.ok(!has('Palestine', p), k); }
+  for (const [k, p] of Object.entries({ Bethlehem: [35.2038, 31.7049], 'Beit Jala': [35.1879, 31.7155], 'Abu Dis': [35.2617, 31.7622], 'Al Eizariya': [35.2692, 31.7708], Anata: [35.259, 31.8092], 'Ar Ram': [35.2342, 31.8495], 'Bir Nabala': [35.2036, 31.8508], Ramallah: [35.2042, 31.8996] })) { assert.ok(has('Palestine', p), k); assert.ok(!has('Israel', p), k); }
+});

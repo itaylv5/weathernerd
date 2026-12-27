@@ -87,6 +87,8 @@ There is no dev server, watch mode, linter or type checker.
 - The colour layer, including its smoothing, runs in a shader (`fieldMat`). `TIERS` lowers resolution and wind particles if frames stay slower than ~25 per second.
 - The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
 
+**Borders:** Natural Earth 50m, with one edit the owner asked for: `src/borders.js` redraws the line so Israel includes Jerusalem.
+
 **Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
 
 **Panel (v0.3):** `renderPanel()` builds a list of sections and `paint()` touches only those that changed. Folded sections aren't built.
