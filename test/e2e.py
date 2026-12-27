@@ -105,7 +105,13 @@ def station(b, errs):  # a nearby station is warmer than the forecast: say so, a
     pg.reload(); pg.wait_for_selector('body.ready'); pg.evaluate(go, [32.03, 34.88]); pg.wait_for_function('__wn.data?.shift'); expect(pg.locator('.obs')).to_contain_text('measured at Tel-aviv'); d = pg.evaluate("(r=>{const h=__wn.data.h,i=h.time.findIndex(t=>t>Date.now()/1e3)-1;return [h.temperature_2m[i]-r[i],h.temperature_2m[i+20]-r[i+20]]})", raw)
     assert 1 < d[0] < 3.2, d; assert abs(d[1]) < .01, d; expect(pg.locator('#body')).to_contain_text('Next 24 hours')
 
-ALL = dict(station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+def radar(b, errs):  # rain radar shows on "Rain and snow" only, and isn't downloaded before that
+    pg = open_page(b, errs, LOW); pg.wait_for_function('__wn.grid'); pg.wait_for_timeout(1500); eq([c for c in mock.calls if 'rainviewer' in c], [], 'radar requests on Temperature'); eq(pg.evaluate('__wn.radar'), False, 'radar on Temperature')
+    pg.click('#layers [data-k=rain]'); pg.wait_for_function('__wn.radar'); shot(pg, 'rain.png')
+    for k in ('temp', 'humid', 'wind', 'none'): pg.click(f'#layers [data-k={k}]'); pg.wait_for_function('!__wn.radar')
+    pg.click('#d1 summary'); L = pg.locator('#kinds label:has([data-k=radar])'); L.click(); L.click(); pg.wait_for_function('__wn.radar'); eq(pg.get_attribute('#layers [data-k=rain]', 'aria-pressed'), 'true', 'turning radar on opens its view')
+
+ALL = dict(radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()

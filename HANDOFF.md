@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then eleven end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then twelve end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -91,6 +91,8 @@ There is no dev server, watch mode, linter or type checker.
 **Borders:** Natural Earth 50m. `src/borders.js` swaps in accurate OpenStreetMap stretches for the Israel–West Bank line (all of Jerusalem inside Israel, as the owner asked) and the Jordan River; made by `tools/make-borders.cjs`.
 
 **Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
+
+**Radar (v0.4.1):** shown on "Rain and snow" only, as the owner asked, and downloaded only once that view opens.
 
 **Panel (v0.3):** `renderPanel()` builds a list of sections and `paint()` touches only those that changed. Folded sections aren't built.
 

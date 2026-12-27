@@ -393,7 +393,7 @@ function renderLegend() {
   $('legend').innerHTML = `<i style="background:linear-gradient(90deg,${st})"></i>` + L.ticks.map(t => `<span style="left:${(l.g(t) - l.A) / (l.B - l.A) * 100}%">${L.f(t)}</span>`).join('') + `<em>${L.unit()}</em>`;
 }
 $('layers').innerHTML = Object.entries(LAYERS).map(([k, l]) => `<button data-k="${k}" aria-pressed="${k === layer}">${l.name}</button>`).join('');
-$('layers').onclick = e => { const k = e.target.dataset?.k; if (!k) return; layer = k; store.set('layer', k); for (const b of $('layers').children) b.setAttribute('aria-pressed', b.dataset.k === k); fieldFade = reduced ? 1 : .15; drawField(); renderLegend(); };
+$('layers').onclick = e => { const k = e.target.dataset?.k; if (!k) return; layer = k; store.set('layer', k); for (const b of $('layers').children) b.setAttribute('aria-pressed', b.dataset.k === k); fieldFade = reduced ? 1 : .15; drawField(); renderLegend(); loadRadar(); syncRadar(); };
 
 /* ───────── wind particles ───────── */
 const NP = small() ? 1300 : 2600, TL = 9, pl = new Float32Array(NP * TL * 3), pw = new Float32Array(NP * TL), pa = new Float32Array(NP), lat_ = new Float32Array(NP), lon_ = new Float32Array(NP), pc = new Float32Array(NP);
@@ -430,7 +430,10 @@ function stepWind(dt) {
 
 /* ───────── radar (measured rain, newest scan) ───────── */
 let radarOn = store.get('radar', true), radarT = 0;
+// Radar belongs to the "Rain and snow" view only, and is not even downloaded until that view is opened
+let radarBusy = false; const radarWanted = () => layer === 'rain' && radarOn;
 async function loadRadar() {
+  if (!radarWanted() || radarBusy || glLost) return; radarBusy = true;
   try {
     const j = await getJSON('https://api.rainviewer.com/public/weather-maps.json'), f = j.radar.past.at(-1); if (f.time === radarT) { feed('Rain radar', 'ok', '', f.time * 1e3); return; }
     const Z = small() || low ? 2 : 3, n = 2 ** Z, S = 512, dst = new THREE.DataTexture(null, n * S, n * S); dst.minFilter = dst.magFilter = THREE.LinearFilter; dst.wrapS = THREE.RepeatWrapping; dst.source.dataReady = false; dst.needsUpdate = true; renderer.initTexture(dst);
@@ -440,8 +443,10 @@ async function loadRadar() {
     radarM.u.map.value.dispose(); radarM.u.map.value = dst; radarM.ready = true; radarM.at = f.time * 1e3;
     if (good === n * n) { radarT = f.time; feed('Rain radar', 'ok', '', radarM.at); } else feed('Rain radar', 'bad', 'some areas are missing', radarM.at);
     invalidate();
-  } catch { feed('Rain radar', 'bad', 'not reachable', radarM.at); }
+  } catch { feed('Rain radar', 'bad', 'not reachable', radarM.at); } finally { radarBusy = false; renderKinds(); syncRadar(); }
 }
+
+function syncRadar() { if (!radarWanted() && feeds['Rain radar']) { delete feeds['Rain radar']; renderFeeds(); } invalidate(); }
 
 /* ───────── aurora ───────── */
 let kp = null, aur = null;
@@ -501,14 +506,14 @@ function renderKinds() {
   const n = k => k === 'quake' ? events.quake.length : events.eonet.filter(e => e.kind === k).length;
   $('kinds').innerHTML = Object.entries(KIND).map(([k, [name, col]]) => `<label><input type="checkbox" data-k="${k}" ${on[k] ? 'checked' : ''}><i style="background:${col}"></i>${name}<b>${n(k) || '–'}</b></label>`).join('')
     + `<label><input type="checkbox" data-k="aurora" ${on.aurora ? 'checked' : ''}><i style="background:#5cffa5"></i>Aurora<b>${ok(kp) ? 'Kp ' + kp.toFixed(1) : '–'}</b></label>`
-    + `<label><input type="checkbox" data-k="radar" ${radarOn ? 'checked' : ''}><i style="background:#3aa7ff"></i>Rain radar<b>${radarT ? new Date(radarT * 1e3).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–'}</b></label>`
+    + `<label><input type="checkbox" data-k="radar" ${radarOn ? 'checked' : ''}><i style="background:#3aa7ff"></i>Rain radar<b>${radarWanted() && radarT ? new Date(radarT * 1e3).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</b></label>`
     + `<label><input type="checkbox" data-k="wind" ${windOn ? 'checked' : ''}><i style="background:#dff"></i>Moving wind<b></b></label>`
     + `<label><input type="checkbox" data-k="sat" ${baseU.satOn.value ? 'checked' : ''}><i style="background:#c9a36a"></i>Yesterday from orbit<b></b></label>`
     + `<label class="sw"><input type="checkbox" data-k="low" ${low ? 'checked' : ''}><i style="background:#ffd34d"></i>Low power<b>${low ? 'on' : 'off'}</b></label>`;
 }
 $('kinds').onchange = e => {
   const k = e.target.dataset.k, v = e.target.checked;
-  if (k === 'low') setLow(v); else if (k === 'radar') store.set('radar', radarOn = v); else if (k === 'wind') { store.set('windOn', windOn = v); if (v && low) toast('Moving wind is paused while Low power is on'); } else if (k === 'sat') satellite(v); else { on[k] = v; store.set('on', on); if (k !== 'aurora') drawEvents(); }
+  if (k === 'low') setLow(v); else if (k === 'radar') { store.set('radar', radarOn = v); if (v && layer !== 'rain') $('layers').querySelector('[data-k=rain]').click(); else { loadRadar(); syncRadar(); } } else if (k === 'wind') { store.set('windOn', windOn = v); if (v && low) toast('Moving wind is paused while Low power is on'); } else if (k === 'sat') satellite(v); else { on[k] = v; store.set('on', on); if (k !== 'aurora') drawEvents(); }
   invalidate();
 };
 function setLow(v) { store.set('low', low = v); resize(); drawEvents(); relabel(); tileWant = true; loadBase('texday', baseU.day); loadBase('texnight', baseU.night); toast(v ? 'Low power: no moving wind, fewer redraws, lighter images' : 'Full quality'); }
@@ -835,7 +840,7 @@ function frame(now) {
   if (changed) { pv = k; labelsDirty = tileWant = true; clearTimeout(viewDirty); viewDirty = setTimeout(() => store.set('view', view), 800); }
   sun.value.copy(sunAt(Date.now() + offset * 36e5));
   fieldM.u.op.value = lerp(.2, .7, clamp((view.alt - .05) / .5, 0, 1)) * fieldFade;
-  radarM.u.op.value = lerp(.4, 1, clamp((view.alt - .06) / .5, 0, 1)); radarM.visible = radarOn && !offset && recent(radarM, 2);
+  radarM.u.op.value = lerp(.4, 1, clamp((view.alt - .06) / .5, 0, 1)); radarM.visible = radarWanted() && !offset && recent(radarM, 2);
   auroraM.u.op.value = .72 * clamp((view.alt - .35) / .7, 0, 1); auroraM.visible = on.aurora && !offset && recent(auroraM, 3) && view.alt > .36; halo.visible = view.alt > .25;
   evTime.value = now / 1e3; stepWind(dt);
   if (updateTiles(now, dt)) dirty = true; if (updateLabels(now, changed)) dirty = true;
@@ -855,12 +860,12 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
   booted = true; if (died) toast('This page closed unexpectedly last time, so it started in Low power. You can turn that off under Layers and events.'); unitBtn(); renderLegend(); renderKinds(); renderSaved(); setOffset(0); clock(); resize();
   await loadBase('texday', baseU.day); document.body.classList.add('ready'); relabel();
   const cities = loadCities(); loadBase('texnight', baseU.night); setTimeout(addBorders, 30);
-  loadGrid(); loadQuakes(); loadEonet(); loadRadar().then(renderKinds); loadAurora(); restoreSaved().then(loadSaved);
-  every(clock, 5e3); every(loadQuakes, 6e4); every(loadEonet, 15 * 6e4); every(() => loadRadar().then(renderKinds), 5 * 6e4); every(loadAurora, 10 * 6e4); every(loadSaved, 15 * 6e4);
+  loadGrid(); loadQuakes(); loadEonet(); loadRadar(); loadAurora(); restoreSaved().then(loadSaved);
+  every(clock, 5e3); every(loadQuakes, 6e4); every(loadEonet, 15 * 6e4); every(() => loadRadar(), 5 * 6e4); every(loadAurora, 10 * 6e4); every(loadSaved, 15 * 6e4);
   every(() => sel && !data?.fail && loadPoint(), 10 * 6e4);
   every(() => { limitTime(); renderFeeds(); if (sel && !offset) renderPanel(); drawField(); relabel(); }, 6e4); // keep "now" and data ages true
   every(() => { extremes(); if (!gridBusy && (!grid?.full || Date.now() - grid.at > 3 * 36e5) && !gridTries) loadGrid(); }, 5 * 6e4);
   setInterval(tick, 5000);
   await cities; if (sel) { if (sel.auto) { Object.assign(sel, placeName(sel.lat, sel.lon)); renderPanel(); } } else if (m && Math.abs(m[1]) <= 90) openPoint(+m[1], +m[2], { fly: .25 });
 })();
-window.__wn = { view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
+window.__wn = { view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
