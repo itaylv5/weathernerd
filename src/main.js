@@ -585,7 +585,7 @@ async function loadSaved() {
 }
 
 /* ───────── one place, everything ───────── */
-let sel = null, data = null, reqN = 0, leave = null; const seen = new Map(); // recently opened places
+let sel = null, data = null, reqN = 0, leave = null, again = 0; const seen = new Map(); // recently opened places
 async function openPoint(lat, lon, o = {}) {
   const at = project(lat, lon), y = at && at[1] - (sel ? 0 : VH * .24), hid = !at || (small() ? y > VH * .42 || y < 120 : at[0] - (sel ? 0 : 210) > VW - 460);
   lon = wrap(lon); if (!o.title && !o.event) { const k = saved.find(x => pkey(x) === pkey({ lat, lon })); if (k) o = { ...o, title: k.title, sub: k.sub }; }
@@ -617,6 +617,8 @@ async function loadPoint(n = reqN) {
   const src = [...(list.length ? list : om2 ? [{ name: 'Open-Meteo best match', h: om2.h }] : []), ...(b ? [{ name: 'MET Norway', h: b.h }] : [])], base = om2 || b;
   if (!base) { if (!old) data = { fail: 1 }; else { data = old; data.missed = true; } return renderPanel(); }
   show(blend(base, src), true);
+  // some services were over the per-minute limit: don't keep the thin answer, ask again shortly
+  if (!list.length && feeds['National weather models']?.msg === 'free limit reached') { seen.delete(pkeyx(s)); clearTimeout(again); again = setTimeout(() => { if (live() && sel) loadPoint(); }, window.__wnRetry ?? 65000); }
   const [air, sea] = await extra; if (!live()) return; if (air?.current) data.air = air.current; if (sea) data.sea = ok(sea.current?.wave_height) ? sea.current : null; renderPanel();
 }
 // every national model in one request; a name the service has retired is dropped and the rest are asked again

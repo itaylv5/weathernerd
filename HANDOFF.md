@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then nine end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then ten end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 

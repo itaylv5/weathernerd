@@ -95,7 +95,11 @@ def touch(b, errs):  # fingers: shaky taps count, the tapped spot stays visible,
     swipe(200, k['y'] + 90, 0, -80); pg.wait_for_timeout(400); eq(pg.evaluate('__wn.offset'), 0, 'time after scrolling past the chart')
     pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); swipe(80, k['y'] + 60, 150, 0); pg.wait_for_timeout(300); o = pg.evaluate('__wn.offset'); assert 24 < o < 38, f'dragging sideways gave {o}'; shot(pg, 'touch.png')
 
-ALL = dict(mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+def refill(b, errs):  # over the per-minute limit: show what there is, then fill in the rest without being asked
+    mock.MODE = 'met'; ALLOWED.append('429'); pg = open_page(b, errs, LOW + ";window.__wnRetry=2500"); pg.evaluate("void __wn.openPoint(63.46,142.79,{title:'Oymyakon'})"); expect(pg.locator('#body')).to_contain_text('one source')
+    mock.MODE = 'ok'; expect(pg.locator('#body')).to_contain_text('Compare 8 forecasts', timeout=15000)
+
+ALL = dict(refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()
