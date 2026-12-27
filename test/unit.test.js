@@ -6,6 +6,7 @@ import { JOBS, HALF, HRS, NX, NY, LAST, newRaw, applyBatch, fillGrid, halfDone, 
 import { reshapeMet, symbolCode } from '../src/metno.js';
 import { center, direction, commonest, blend, opinions, splitModels, BV, MODELS } from '../src/consensus.js';
 import { makeBudget, retryDelay } from '../src/budget.js';
+import { nearby, nice, reading, correction, applyShift } from '../src/stations.js';
 
 const near = (a, b, e = .01) => assert.ok(Math.abs(a - b) <= e, `${a} is not within ${e} of ${b}`);
 const DAY = Date.UTC(2026, 11, 26), t0 = DAY / 1e3;
@@ -71,10 +72,23 @@ test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourI
 
 test('borders: Israel includes Jerusalem, neighbouring towns stay where they were', async () => {
   const { createRequire } = await import('node:module'), R = createRequire(import.meta.url), { feature, mesh } = R('topojson-client'), w = R('world-atlas/countries-50m.json'), { redraw } = await import('../src/borders.js');
-  const before = mesh(w, w.objects.countries).coordinates, after = redraw(before); assert.equal(after.filter((l, i) => l !== before[i]).length, 1, 'exactly one border line changes');
+  const before = mesh(w, w.objects.countries).coordinates, after = redraw(before); assert.ok(after.filter((l, i) => l !== before[i]).length <= 2, 'only the lines around the West Bank change'); const F = R('../assets/borders-fix.json'), jump = Math.max(...F.flatMap(({ path: l }) => l.slice(1).map((p, k) => Math.hypot(p[0] - l[k][0], p[1] - l[k][1])))); assert.ok(Math.min(...F[1].path.map(p => p[0])) > 35.4, 'the river stretch stays on the river'); assert.ok(jump < .22, `no long straight jumps: ${jump}`);
   const ring = n => { const g = feature(w, w.objects.countries.geometries.find(x => x.properties.name === n)).geometry; return g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(p => p[0]); };
   const inside = ([x, y], r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
   const has = (n, p) => redraw(ring(n)).some(r => inside(p, r));
-  for (const [k, p] of Object.entries({ Jerusalem: [35.2163, 31.769], 'West Jerusalem': [35.2196, 31.782], 'Old City': [35.2342, 31.7767], 'East Jerusalem': [35.2339, 31.7834], 'Mevasseret Zion': [35.1507, 31.8019], 'Tel Aviv': [34.79, 32.08] })) { assert.ok(has('Israel', p), k); assert.ok(!has('Palestine', p), k); }
-  for (const [k, p] of Object.entries({ Bethlehem: [35.2038, 31.7049], 'Beit Jala': [35.1879, 31.7155], 'Abu Dis': [35.2617, 31.7622], 'Al Eizariya': [35.2692, 31.7708], Anata: [35.259, 31.8092], 'Ar Ram': [35.2342, 31.8495], 'Bir Nabala': [35.2036, 31.8508], Ramallah: [35.2042, 31.8996] })) { assert.ok(has('Palestine', p), k); assert.ok(!has('Israel', p), k); }
+  for (const [k, p] of Object.entries({ Jerusalem: [35.2163, 31.769], 'West Jerusalem': [35.2196, 31.782], 'Old City': [35.2342, 31.7767], 'East Jerusalem': [35.2339, 31.7834], 'Mevasseret Zion': [35.1507, 31.8019], 'Tel Aviv': [34.79, 32.08], Afula: [35.29, 32.61], 'Bet Shemesh': [34.99, 31.75], Arad: [35.21, 31.26] })) { assert.ok(has('Israel', p), k); assert.ok(!has('Palestine', p), k); }
+  for (const [k, p] of Object.entries({ Bethlehem: [35.2038, 31.7049], 'Beit Jala': [35.1879, 31.7155], 'Abu Dis': [35.2617, 31.7622], 'Al Eizariya': [35.2692, 31.7708], Anata: [35.259, 31.8092], 'Ar Ram': [35.2342, 31.8495], 'Bir Nabala': [35.2036, 31.8508], Ramallah: [35.2042, 31.8996], Nablus: [35.26, 32.22], Hebron: [35.10, 31.53], Jenin: [35.30, 32.46], Qalqilya: [34.975, 32.19], Tulkarm: [35.03, 32.31], Jericho: [35.45, 31.86] })) { assert.ok(has('Palestine', p), k); assert.ok(!has('Israel', p), k); }
+});
+
+test('blend: the best local model counts as much as the global six, and is never dropped', () => {
+  near(center([10, 0, 0, 0, 0, 0, 0], 3, [6, 1, 1, 1, 1, 1, 1]), 5); near(center([1, 1, 1, 1, 1, 1, 20], 3, [6, 1, 1, 1, 1, 1, 1]), 1);
+  const s = [{ ...series('local', 10), w: 6 }, ...[0, 0, 0, 0, 0, 0].map((t, i) => series('g' + i, t))]; const B = blend(base(), s); near(B.h.temperature_2m[4], 5); near(B.d.temperature_2m_max[0], 5); near(opinions(s, t0).mid.temp, 5);
+});
+test('stations: which ones count, reading them, and the nudge', () => {
+  const L = [['A', 'N', 'near', 31.8, 35.2, 700], ['B', 'N', 'low', 31.8, 35.21, 40], ['C', 'N', 'far', 32.6, 35.2, 700], ['D', 'N', 'next', 31.9, 35.2, 760], ['E', 'N', 'dateline', 0, -179.9, 0]];
+  assert.deepEqual(nearby(L, 31.78, 35.21, 750).map(s => s.id), ['A', 'D']); assert.deepEqual(nearby(L, 0, 179.9, 0).map(s => s.id), ['E']); assert.equal(nice('BEN GURION/TEL-AVIV'), 'Ben Gurion/Tel-Aviv'); assert.equal(nice('McCall'), 'McCall');
+  const ob = (f, m) => ({ last_ob: { utc_valid: new Date((t0 - m * 60) * 1e3).toISOString(), 'airtemp[F]': f, 'windspeed[kt]': 10 } }); near(reading(ob(50, 20), t0).temp, 10); near(reading(ob(50, 20), t0).wind, 5.144); assert.equal(reading(ob(50, 200), t0), null); assert.equal(reading(ob(null, 5), t0), null); assert.equal(reading(null, t0), null);
+  assert.equal(correction([{ km: 10, temp: 30, model: 5, t: t0 }]), null); const c = correction([{ km: 10, temp: 13, model: 10, t: t0 }, { km: 20, temp: 13, model: 10, t: t0 - 60 }]); assert.ok(c.shift > 1.5 && c.shift < 3); assert.equal(c.t, t0);
+  const D = { h: { time: Array.from({ length: 30 }, (_, i) => t0 + i * 3600), temperature_2m: Array(30).fill(10), apparent_temperature: Array(30).fill(8), dew_point_2m: Array(30).fill(9), relative_humidity_2m: Array(30).fill(93) } };
+  const X = applyShift(D, { shift: -2, t: t0 }).h; near(X.temperature_2m[0], 8); near(X.apparent_temperature[0], 6); near(X.dew_point_2m[0], 8); near(X.relative_humidity_2m[0], 100); near(X.temperature_2m[5], 10 - 2 / Math.E); assert.equal(X.temperature_2m[13], 10); assert.equal(D.h.temperature_2m[0], 10);
 });

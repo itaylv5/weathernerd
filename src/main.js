@@ -6,7 +6,9 @@ import { D2R, R2D, clamp, lerp, wrap, pos, toLL, km, bearing, compass, ok, chill
 import { imperial, setImperial, T, W, P, Sn, Hg, Hg0, Dist, Pr, WMO, icon, aqiWord, beaufort } from './units.js';
 import { NX, NY, GV, HALF, JOBS, rowStep, newRaw, halfDone, utcDay, canResume, applyBatch, fillGrid, hoursIn, hoursLeft, slice, sample } from './grid.js';
 import { HV, DV, reshapeMet } from './metno.js';
-import { MODELS, BV, blend, covers, opinions, splitModels, valueAt } from './consensus.js';
+import { MODELS, BV, blend, center, covers, opinions, splitModels, valueAt } from './consensus.js';
+import { applyShift, correction, nearby, nice, reading } from './stations.js';
+import STATIONS from '../assets/stations.json' with { type: 'json' };
 import { makeBudget, retryDelay } from './budget.js';
 
 THREE.ColorManagement.enabled = false;
@@ -73,7 +75,7 @@ function placeName(lat, lon) {
 
 /* ───────── network ───────── */
 // Each feed records when its data was made. Anything past its shelf life is shown as old, even if the last request "worked".
-const feeds = {}, SHELF = { 'Global forecast': 4 * 60, 'Open-Meteo places': 60, 'National weather models': 60, 'MET Norway places': 90, 'Rain radar': 30, 'Aurora': 120, 'Earthquakes': 20, 'NASA natural events': 90 };
+const feeds = {}, SHELF = { 'Global forecast': 4 * 60, 'Open-Meteo places': 60, 'National weather models': 60, 'MET Norway places': 90, 'Weather stations': 120, 'Rain radar': 30, 'Aurora': 120, 'Earthquakes': 20, 'NASA natural events': 90 };
 function feed(name, state, msg = '', at = state === 'ok' ? Date.now() : feeds[name]?.at) { feeds[name] = { state, msg, at }; renderFeeds(); }
 const stale = k => { const f = feeds[k]; return !!f?.at && Date.now() - f.at > SHELF[k] * 6e4; };
 function renderFeeds() {
@@ -607,29 +609,46 @@ async function loadPoint(n = reqN) {
   const old = data?.fail ? null : data;
   const show = (d, done) => { data = Object.assign({ air: old?.air, sea: old?.sea, sources: [] }, d, { checked: done }); if (done) { seen.set(pkeyx(s), data); if (seen.size > 40) seen.delete(seen.keys().next().value); say(); share(s, data); } renderPanel(); };
   // 1. Show the first good answer quickly. 2. Ask every other source. 3. Replace it with the blend of them all.
-  const pModels = models(q, L);
+  const pModels = models(q, L), gotB = Promise.withResolvers?.() ?? (() => { const o = {}; o.promise = new Promise(r => { o.resolve = r; }); return o; })();
+  const pStations = pOM.then(async d => { const e = d?.elev ?? (await gotB.promise)?.elev; return ok(e) ? stations(s, e, L) : null; }).catch(() => null);
   const a = await Promise.race([pOM, sleep(6000)]); if (!live()) return; if (a && !old) show(a);
   const b = await getJSON(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${s.lat.toFixed(4)}&lon=${s.lon.toFixed(4)}${ok(a?.elev) ? '&altitude=' + Math.round(clamp(a.elev, -400, 8900)) : ''}`, 20000, L)
     .then(async j => { const r = reshapeMet(j, s, Date.now(), a ? null : (await Promise.race([extra, sleep(3000)]))?.[0]); // the air quality reply knows the real time zone
       feed('MET Norway places', 'ok'); return r; }).catch(() => { if (!L.aborted) feed('MET Norway places', 'bad', 'not reachable'); return null; });
-  if (!live()) return; if (!a && b && !old) show(b);
+  gotB.resolve(b); if (!live()) return; if (!a && b && !old) show(b);
   const [om2, list] = await Promise.all([pOM, pModels]); if (!live()) return;
-  // Open-Meteo's own pick reuses one of these same models, so it only counts when they are missing
-  const src = [...(list.length ? list : om2 ? [{ name: 'Open-Meteo best match', h: om2.h }] : []), ...(b ? [{ name: 'MET Norway', h: b.h }] : [])], base = om2 || b;
+  const src = [...(list.length ? list : om2 ? [{ name: 'Best local model', h: om2.h }] : []), ...(b ? [{ name: 'MET Norway', h: b.h }] : [])], base = om2 || b;
   if (!base) { if (!old) data = { fail: 1 }; else { data = old; data.missed = true; } return renderPanel(); }
-  show(blend(base, src), true);
+  // 4. Nudge the next hours towards what stations nearby actually measure
+  const mixed = blend(base, src), finish = m => show(m ? { ...applyShift(mixed, m.fix), near: m.near } : mixed, true);
+  const m = await Promise.race([pStations, sleep(4000).then(() => 'late')]); if (!live()) return;
+  if (m === 'late') { finish(null); pStations.then(x => { if (x && live()) finish(x); }); } else finish(m);
   // some services were over the per-minute limit: don't keep the thin answer, ask again shortly
   if (!list.length && feeds['National weather models']?.msg === 'free limit reached') { seen.delete(pkeyx(s)); clearTimeout(again); again = setTimeout(() => { if (live() && sel) loadPoint(); }, window.__wnRetry ?? 65000); }
   const [air, sea] = await extra; if (!live()) return; if (air?.current) data.air = air.current; if (sea) data.sea = ok(sea.current?.wave_height) ? sea.current : null; renderPanel();
 }
+// what nearby stations measured, and how far off the same blend is at those stations
+async function stations(s, elev, L) {
+  const now = Date.now() / 1e3, list = nearby(STATIONS, s.lat, s.lon, elev); if (!list.length) return null;
+  const got = (await Promise.all(list.map(x => getJSON(`https://mesonet.agron.iastate.edu/json/current.py?network=${x.net}&station=${encodeURIComponent(x.id)}`, 9000, L).then(j => { const r = reading(j, now); return r && { ...x, ...r }; }).catch(() => null)))).filter(Boolean);
+  if (L.aborted) return null; if (!got.length) { feed('Weather stations', 'bad', 'no recent reading nearby'); return null; }
+  feed('Weather stations', 'ok', '', Math.max(...got.map(x => x.t)) * 1e3);
+  try {
+    const r = await askModels(`latitude=${got.map(x => x.lat)}&longitude=${got.map(x => x.lon)}&elevation=${got.map(x => x.elev)}&hourly=temperature_2m&past_days=1&forecast_days=1`, 9000, L); budget.spend(got.length);
+    (Array.isArray(r) ? r : [r]).forEach((d, i) => { const S = splitModels(d); got[i].model = center(S.map(q => valueAt(q.h, 'temperature_2m', got[i].t)), 3, S.map(q => q.w)); });
+  } catch { }
+  return { near: got[0], fix: correction(got) };
+}
 // every national model in one request; a name the service has retired is dropped and the rest are asked again
+const retired = new Set();
+async function askModels(rest, ms, L) {
+  for (;;) { const ids = Object.keys(MODELS).filter(i => !retired.has(i)); try { return await getJSON(FC + `${rest}&models=${ids}&timeformat=unixtime`, ms, L); } catch (e) { const bad = e.status === 400 && !L.aborted && ids.find(i => new RegExp(`\\b${i}\\b`).test(e.message)); if (!bad) throw e; retired.add(bad); } }
+}
 async function models(q, L) {
-  let ids = Object.keys(MODELS);
-  for (let n = 0; n < 4; n++) try {
-    const d = await getJSON(FC + `${q}&hourly=${BV}&models=${ids}&forecast_days=10&past_days=1&timezone=auto&timeformat=unixtime&wind_speed_unit=ms`, 25000, L);
-    budget.spend(Math.ceil(ids.length * BV.length / 10)); const l = splitModels(d); feed('National weather models', l.length > 1 ? 'ok' : 'bad', 'no data for this spot'); return l;
-  } catch (e) { if (L.aborted) return []; const bad = ids.find(i => e.status === 400 && new RegExp(`\\b${i}\\b`).test(e.message)); if (!bad) { feed('National weather models', 'bad', e.status === 429 || /limit/i.test(e.message) ? 'free limit reached' : 'not reachable'); return []; } ids = ids.filter(i => i !== bad); }
-  return [];
+  try {
+    const d = await askModels(`${q}&hourly=${BV}&forecast_days=10&past_days=1&timezone=auto&wind_speed_unit=ms`, 25000, L), l = splitModels(d);
+    budget.spend(Math.ceil((Object.keys(MODELS).length - retired.size) * BV.length / 10)); feed('National weather models', l.length > 1 ? 'ok' : 'bad', 'no data for this spot'); return l;
+  } catch (e) { if (!L.aborted) feed('National weather models', 'bad', e.status === 429 || /limit/i.test(e.message) ? 'free limit reached' : 'not reachable'); return []; }
 }
 // the map label and saved list show the same number as the panel
 function share(s, D) { const v = valueAt(D.h, 'temperature_2m', Date.now() / 1e3), c = nearestCity(s.lat, s.lon); if (!ok(v)) return; if (c && c.km < 2) tempC.set(c.i, { v, at: Date.now() }); if (isSaved(s)) { savedT.set(pkey(s), { v, code: D.h.weather_code[hourIndex(D.h, Date.now() / 1e3)], day: D.cur.is_day, at: Date.now() }); renderSaved(); } relabel(); }
@@ -663,7 +682,7 @@ function second(D, now) {
   const K = [['temp', 'Temp', T], ['wind', 'Wind', v => W(v, false)], ['hi', 'High', T], ['lo', 'Low', T], ['wet', 'Precip', P]], cell = (o, [k, , f]) => `<td${o !== c.mid && ok(o[k]) && k !== 'wet' && Math.abs(o[k] - c.mid[k]) > 3 ? ' class="far"' : ''}>${k === 'wind' ? f(o[k]) : f(o[k], false)}</td>`;
   return `<p class="verdict v${c.worst}">${VERDICT[c.worst]}${c.wet && c.wet < c.of ? ` ${c.wet} of ${c.of} expect rain or snow in the next 24 hours.` : ''}</p>
   ${fold('src', `Compare ${c.S.length} forecasts`, () => `<table class="cmp"><thead><tr><th scope="col">${offset ? `In ${Math.round(offset)} h` : 'Now'}</th>${K.map(k => `<th scope="col">${k[1]}</th>`).join('')}</tr></thead><tbody><tr class="mid"><th scope="row">Blend of ${c.S.length}</th>${K.map(k => cell(c.mid, k)).join('')}</tr>${c.S.map(o => `<tr><th scope="row">${esc(o.name)}</th>${K.map(k => cell(o, k)).join('')}</tr>`).join('')}</tbody></table>
-  <p class="key">The main numbers are the blend: the average without outliers, and the most common sky. High, low and precipitation cover 24 hours. Some services share data, so agreement isn’t proof.</p>`)}`;
+  <p class="key">The main numbers are the blend: half the best local model, half the average of the others without outliers, and the most common sky.${D.shift ? ` Nearby stations then moved the temperature now by ${D.shift.shift > 0 ? '+' : '−'}${Math.abs(D.shift.shift * (imperial ? 1.8 : 1)).toFixed(1)}°.` : ''} High, low and precipitation cover 24 hours. Some services share data, so agreement isn’t proof.</p>`)}`;
 }
 // The panel is a list of sections; only those whose content changed are touched, so dragging time stays smooth
 let parts = [];
@@ -707,29 +726,29 @@ function renderPanel() {
   paint([head + evH + old, `<p class="when">${offset ? 'Forecast for' : 'Now,'} ${lt(now, D.off, { weekday: 'short', ...hm })} <span>${esc(D.tz)}</span></p>
   <div class="hero">${icon(x.weather_code, x.is_day, 76)}<div><strong>${T(x.temperature_2m)}</strong><span>${WMO[x.weather_code] || ''}</span><span class="mute">Feels like ${T(x.apparent_temperature)}</span></div></div>
   <div class="windrow"><svg viewBox="-50 -50 100 100" width="92" height="92" role="img" aria-label="${ok(W0) ? `Wind from ${compass(W0)}` : 'Wind direction unknown'}"><circle r="38" fill="none" stroke="#3b6d73" stroke-width="2"/>${[...Array(24)].map((_, k) => `<path d="M0-38V${k % 6 ? -34 : -30}" stroke="#7fa9a8" transform="rotate(${k * 15})"/>`).join('')}<text y="-41" text-anchor="middle">N</text>${ok(W0) ? `<g transform="rotate(${W0 + 180})"><path d="M0-27L9 16 0 9-9 16z" fill="#ff6fae"/></g>` : ''}</svg><div><b>${W(x.wind_speed_10m)}</b>${ok(W0) ? ` from the ${compass(W0)}` : ''}<br><span class="mute">${ok(x.wind_gusts_10m) ? `Gusts ${W(x.wind_gusts_10m)}. ` : ''}${beaufort(x.wind_speed_10m)}.</span></div></div>
-`, `${N.length ? `<ul class="notes">${N.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
-  `, second(D, now), `  <h2>Next 48 hours</h2>${chart(D)}`, `  <h2>Next ${days} day${days > 1 ? 's' : ''}</h2>${week(D, di)}
+${D.near && !offset ? `<p class="obs"><b>${T(D.near.temp)}</b> measured at ${esc(nice(D.near.name))}, ${Dist(D.near.km)} away, ${ago(D.near.t * 1e3)}</p>` : ''}`, `${N.length ? `<ul class="notes">${N.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
+  `, second(D, now), `  <h2>Next 24 hours</h2>${chart(D)}`, `  <h2>Next ${days} day${days > 1 ? 's' : ''}</h2>${week(D, di)}
 `, fold('more', 'More details', () => `<dl>${st.join('')}</dl>`, 'more'), `<p class="mute src">Forecast: ${D.src}, loaded ${when(D.at)}. Model estimates for this point, not a station reading. ${D.sources.length > 1 ? 'Visibility, snow depth, UV and storm energy come from Open-Meteo alone.' : ''}</p>`]);
   moveCursor(); $('mini').textContent = `${s.title}  ${T(x.temperature_2m)}`;
 }
 const ago = t => { const m = (Date.now() - t) / 6e4; return m < 60 ? `${Math.max(1, Math.round(m))} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 let chartBox = null; // geometry of the chart on screen, for dragging
 function chart(D) {
-  const h = D.h, t0 = Date.now() / 1e3, s = hourIndex(h, t0), n = Math.min(49, h.time.length - s), w = 372, X = k => 6 + k / 48 * (w - 12), t = h.temperature_2m.slice(s, s + n), band = D.sources.length > 1 ? t.map((_, k) => { const a = D.sources.filter(q => covers(q, h.time[s + k])).map(q => valueAt(q.h, 'temperature_2m', h.time[s + k])).filter(ok); return a.length > 1 ? [Math.min(...a), Math.max(...a)] : null; }) : [], full = band.length && band.every(Boolean), all = [...t, ...(full ? band.flat() : [])].filter(ok);
+  const h = D.h, t0 = Date.now() / 1e3, s = hourIndex(h, t0), n = Math.min(25, h.time.length - s), w = 372, X = k => 6 + k / 24 * (w - 12), t = h.temperature_2m.slice(s, s + n), band = D.sources.length > 1 ? t.map((_, k) => { const a = D.sources.filter(q => covers(q, h.time[s + k])).map(q => valueAt(q.h, 'temperature_2m', h.time[s + k])).filter(ok); return a.length > 1 ? [Math.min(...a), Math.max(...a)] : null; }) : [], full = band.length && band.every(Boolean), all = [...t, ...(full ? band.flat() : [])].filter(ok);
   if (n < 2 || !all.length) return '<p class="mute">No hourly forecast for this spot.</p>';
-  const lo = Math.min(...all), hi = Math.max(...all), Y = v => 78 - (v - lo) / Math.max(4, hi - lo) * 50, pr = h.precipitation.slice(s, s + n), pm = Math.max(2, ...pr.filter(ok)), own = t.filter(ok), ih = t.indexOf(Math.max(...own)), il = t.indexOf(Math.min(...own)), cw = (w - 12) / 48;
+  const lo = Math.min(...all), hi = Math.max(...all), Y = v => 78 - (v - lo) / Math.max(4, hi - lo) * 50, pr = h.precipitation.slice(s, s + n), pm = Math.max(2, ...pr.filter(ok)), own = t.filter(ok), ih = t.indexOf(Math.max(...own)), il = t.indexOf(Math.min(...own)), cw = (w - 12) / 24;
   const tx = (k, v, d) => `<text x="${clamp(X(k), 16, w - 16)}" y="${Y(v) + d}" text-anchor="middle" class="big">${T(v, false)}</text>`;
   let g = ''; for (let k = 0; k < n; k++) { if (k < n - 1 && !h.is_day[s + k]) g += `<rect x="${X(k).toFixed(1)}" y="14" width="${cw + .4}" height="106" fill="#062329"/>`; if (k && pr[k] > .02) g += `<rect x="${(X(k - 1) + .8).toFixed(1)}" y="${120 - pr[k] / pm * 34}" width="${cw - 1.6}" height="${pr[k] / pm * 34}" fill="${h.snowfall[s + k] > 0 ? '#fff' : '#5cc4ff'}"/>`; }
-  let l = ''; for (let k = 0; k < n; k++) { const d = new Date((h.time[s + k] + D.off) * 1e3), H = d.getUTCHours(); if (H % 12 === 0) l += `<text x="${clamp(X(k), 14, w - 18)}" y="136" text-anchor="middle">${H ? 'noon' : fmtDate(+d, { weekday: 'short', timeZone: 'UTC' })}</text><path d="M${X(k)} 14V122" stroke="#3b6d73" stroke-width=".7"/>`; if (k % 4 === 2) l += `<g transform="translate(${X(k)} 154) rotate(${(h.wind_direction_10m[s + k] ?? 0) + 180})"><path d="M0-7L4 5 0 2-4 5z" fill="#ff6fae"/></g><text x="${X(k)}" y="175" text-anchor="middle">${W(h.wind_speed_10m[s + k], false)}</text>`; }
+  let l = ''; for (let k = 0; k < n; k++) { const d = new Date((h.time[s + k] + D.off) * 1e3), H = d.getUTCHours(); if (H % 4 === 0) l += `<text x="${clamp(X(k), 16, w - 18)}" y="136" text-anchor="middle">${H ? fmtDate(+d, { hour: 'numeric', timeZone: 'UTC' }) : fmtDate(+d, { weekday: 'short', timeZone: 'UTC' })}</text><path d="M${X(k)} 14V122" stroke="#3b6d73" stroke-width=".7"/>`; if (k % 3 === 1) l += `<g transform="translate(${X(k)} 154) rotate(${(h.wind_direction_10m[s + k] ?? 0) + 180})"><path d="M0-7L4 5 0 2-4 5z" fill="#ff6fae"/></g><text x="${X(k)}" y="175" text-anchor="middle">${W(h.wind_speed_10m[s + k], false)}</text>`; }
   const path = a => { let d = '', pen = 'M'; a.forEach((v, k) => { if (!ok(v)) { pen = 'M'; return; } d += `${pen}${X(k).toFixed(1)} ${Y(v).toFixed(1)}`; pen = 'L'; }); return d; };
   chartBox = { X, Y, w, start: h.time[s], h, end: h.time[s + n - 1] };
-  return `<svg class="chart" viewBox="0 0 ${w} 180" role="img" aria-label="Temperature from ${T(Math.min(...own))} to ${T(Math.max(...own))} over 48 hours, with precipitation bars and wind arrows">${g}${l}${full ? `<path d="${path(band.map(b => b[1]))}L${band.map((b, k) => `${X(k).toFixed(1)} ${Y(b[0]).toFixed(1)}`).reverse().join('L')}Z" fill="#ffd34d" opacity=".2"/>` : ''}<path d="${path(t)}" fill="none" stroke="#ffd34d" stroke-width="2.4" stroke-linejoin="round"/>${tx(ih, t[ih], -7)}${tx(il, t[il], 16)}<g class="cursor"><path d="M0 4V122" stroke="#eef7f1" stroke-width="1.6"/><circle cy="7" r="6" fill="#ff6fae"/></g></svg><p class="key"><span><i style="background:#ffd34d"></i>Temperature</span>${full ? '<span><i style="background:#ffd34d55"></i>Range</span>' : ''}<span><i style="background:#5cc4ff"></i>Rain</span><span><i style="background:#fff"></i>Snow</span><span><i style="background:#ff6fae"></i>Wind, ${imperial ? 'mph' : 'km/h'}</span><br>Drag the chart to change the time.</p>`;
+  return `<svg class="chart" viewBox="0 0 ${w} 180" role="img" aria-label="Temperature from ${T(Math.min(...own))} to ${T(Math.max(...own))} over 24 hours, with precipitation bars and wind arrows">${g}${l}${full ? `<path d="${path(band.map(b => b[1]))}L${band.map((b, k) => `${X(k).toFixed(1)} ${Y(b[0]).toFixed(1)}`).reverse().join('L')}Z" fill="#ffd34d" opacity=".2"/>` : ''}<path d="${path(t)}" fill="none" stroke="#ffd34d" stroke-width="2.4" stroke-linejoin="round"/>${tx(ih, t[ih], -7)}${tx(il, t[il], 16)}<g class="cursor"><path d="M0 4V122" stroke="#eef7f1" stroke-width="1.6"/><circle cy="7" r="6" fill="#ff6fae"/></g></svg><p class="key"><span><i style="background:#ffd34d"></i>Temperature</span>${full ? '<span><i style="background:#ffd34d55"></i>Range</span>' : ''}<span><i style="background:#5cc4ff"></i>Rain</span><span><i style="background:#fff"></i>Snow</span><span><i style="background:#ff6fae"></i>Wind, ${imperial ? 'mph' : 'km/h'}</span><br>Drag the chart to change the time.</p>`;
 }
 const cursorAt = () => `translate(${chartBox ? clamp(chartBox.X((Date.now() / 1e3 + offset * 3600 - chartBox.start) / 3600), 6, chartBox.w - 6).toFixed(1) : 6} 0)`;
-const moveCursor = () => sel && $('body').querySelector('.cursor')?.setAttribute('transform', cursorAt());
+const moveCursor = () => { const c = sel && $('body').querySelector('.cursor'); if (!c || !chartBox) return; c.setAttribute('transform', cursorAt()); c.style.display = Date.now() / 1e3 + offset * 3600 > chartBox.end + 60 ? 'none' : ''; }; // hidden when the slider is past the chart
 { // drag the chart to move through time
   const b = $('body'); let held = false;
-  const at = e => { const c = b.querySelector('.chart'); if (!c || !chartBox) return; const r = c.getBoundingClientRect(), hr = ((e.clientX - r.left) / r.width * chartBox.w - 6) / (chartBox.w - 12) * 48, o = (chartBox.start + hr * 3600 - Date.now() / 1e3) / 3600; stop(); setOffset(clamp(o, 0, Math.min(maxOff(), (chartBox.end - Date.now() / 1e3) / 3600)), true); };
+  const at = e => { const c = b.querySelector('.chart'); if (!c || !chartBox) return; const r = c.getBoundingClientRect(), hr = ((e.clientX - r.left) / r.width * chartBox.w - 6) / (chartBox.w - 12) * 24, o = (chartBox.start + hr * 3600 - Date.now() / 1e3) / 3600; stop(); setOffset(clamp(o, 0, Math.min(maxOff(), (chartBox.end - Date.now() / 1e3) / 3600)), true); };
   let touch = null; // where a finger landed; it becomes a drag only once it moves sideways
   const take = e => { held = true; try { b.setPointerCapture(e.pointerId); } catch { } at(e); };
   b.addEventListener('pointerdown', e => { if (!e.target.closest('.chart') || e.button) return; if (e.pointerType === 'touch') touch = [e.clientX, e.clientY]; else { e.preventDefault(); take(e); } });

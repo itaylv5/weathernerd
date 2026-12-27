@@ -1,6 +1,6 @@
 # weathernerd
 
-A live 3D Earth. Click or search anywhere for a forecast blended from up to nine weather services.
+A live 3D Earth. Click or search anywhere for a forecast blended from up to eight weather services and corrected with nearby station readings.
 
 ```bash
 npm install

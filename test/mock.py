@@ -9,7 +9,7 @@ now=int(time.time());d0=now//86400*86400
 def wx(la,lo,h):
     t=30*math.cos(math.radians(la*1.15))-8-(22 if 50<la<75 and 80<lo<150 else 0)+4*math.sin((h+lo/15)*.26)
     w=6+5*math.sin(la*.11+lo*.05); return dict(temperature_2m=t,apparent_temperature=t-5,relative_humidity_2m=70,dew_point_2m=t-4,precipitation=max(0,2*math.sin(lo*.09+la*.13+h*.1)-1),precipitation_probability=40,snowfall=(.4 if t<0 and math.sin(lo*.09+la*.13+h*.1)>.5 else 0),weather_code=73 if t<0 else 61,cloud_cover=50+50*math.sin(lo*.07+la*.1),pressure_msl=1008+18*math.cos(la*.1+lo*.04+h*.05),wind_speed_10m=w,wind_direction_10m=(lo*2+la*3)%360,wind_gusts_10m=w*1.7,visibility=9000,cape=120,freezing_level_height=400,snow_depth=.34,uv_index=.3,is_day=1 if 8<=(h+lo/15)%24<=16 else 0,soil_temperature_0cm=t-2,wind_speed_180m=w*1.6,shortwave_radiation=20)
-calls=[];gridcalls=[];RETIRED='jma_seamless'
+calls=[];gridcalls=[];RETIRED='gem_seamless';ELEV=741;STATION_TEMP=lambda s:None
 def handle(r):
     u=r.request.url;h=urlparse(u).netloc;q={k:v[0] for k,v in parse_qs(urlparse(u).query).items()};H={'access-control-allow-origin':'*'}
     calls.append(h)
@@ -22,15 +22,18 @@ def handle(r):
         if 'models' in q:
             ms=q['models'].split(',')
             if RETIRED in ms: return r.fulfill(status=400,headers=H,json={'error':True,'reason':'Data corrupted at path. Cannot initialize MultiDomains from invalid String value '+RETIRED+'.'})
-            la,lo=float(q['latitude']),float(q['longitude']);P=24;ts=[d0-P*3600+3600*k for k in range(264)];ho={'time':ts}
-            for n,m in enumerate(ms):
-                X=[wx(la,lo,k-P) for k in range(264)]
-                for v in q['hourly'].split(','):
-                    ho[v+'_'+m]=[(x[v]+(20 if m=='cma_grapes_global' else (n-3)*.4) if v=='temperature_2m' else x[v]) if ((m!='meteofrance_seamless' or k<96+P)) else None for k,x in enumerate(X)]
-            return J(dict(latitude=la,longitude=lo,elevation=741,utc_offset_seconds=36000,timezone_abbreviation='GMT+10',hourly=ho))
+            out=[]
+            for la,lo in zip(map(float,q['latitude'].split(',')),map(float,q['longitude'].split(','))):
+                P=24;ts=[d0-P*3600+3600*k for k in range(264)];ho={'time':ts}
+                for n,m in enumerate(ms):
+                    X=[wx(la,lo,k-P) for k in range(264)]
+                    for v in q['hourly'].split(','):
+                        ho[v+'_'+m]=[(x[v]+(20 if m=='gfs_seamless' else (n-3)*.4) if v=='temperature_2m' else x[v]) if ((m!='meteofrance_seamless' or k<96+P)) else None for k,x in enumerate(X)]
+                out.append(dict(latitude=la,longitude=lo,elevation=ELEV,utc_offset_seconds=36000,timezone_abbreviation='GMT+10',hourly=ho))
+            return J(out if len(out)>1 else out[0])
         out=[]
         for la,lo in zip(q['latitude'].split(','),q['longitude'].split(',')):
-            la,lo=float(la),float(lo);o=dict(latitude=la,longitude=lo,elevation=741,utc_offset_seconds=36000,timezone_abbreviation='GMT+10')
+            la,lo=float(la),float(lo);o=dict(latitude=la,longitude=lo,elevation=ELEV,utc_offset_seconds=36000,timezone_abbreviation='GMT+10')
             if 'current' in q: x=wx(la,lo,(now-d0)/3600);o['current']={k:x[k] for k in q['current'].split(',')}|{'time':now}
             if 'hourly' in q:
                 P=24*int(q.get('past_days',0));n=int(q['forecast_days'])*24+P;ts=[d0-P*3600+3600*k for k in range(n)];X=[wx(la,lo,k-P) for k in range(n)];o['hourly']={'time':ts}|{v:[x[v] for x in X] for v in q['hourly'].split(',')}
@@ -38,6 +41,9 @@ def handle(r):
                 n=11;D=[d0-86400-36000+86400*k for k in range(n)];o['daily']=dict(time=D,weather_code=[73,3,0,2,71,61,95,45,1,75,80],temperature_2m_max=[-38+k for k in range(n)],temperature_2m_min=[-50+k*1.3 for k in range(n)],precipitation_sum=[k*.4 for k in range(n)],precipitation_probability_max=[40]*n,snowfall_sum=[k*.3 for k in range(n)],wind_speed_10m_max=[8]*n,wind_gusts_10m_max=[15]*n,wind_direction_10m_dominant=[90]*n,sunrise=[t+36000 for t in D],sunset=[t+54000 for t in D],uv_index_max=[.4]*n)
             out.append(o)
         return J(out if len(out)>1 else out[0])
+    if 'mesonet' in h:  # stations read 3 degrees warmer than the blend
+        if MODE=='none': return r.fulfill(status=503,headers=H,body='')
+        t=now-1200;c=STATION_TEMP(q['station']);return J(dict(last_ob={'utc_valid':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(t)),'airtemp[F]':None if c is None else c*1.8+32,'windspeed[kt]':5}))
     if h=='api.met.no':
         if MODE=='none': return r.fulfill(status=503,headers=H,body='')
         T=[]

@@ -21,12 +21,12 @@ def desktop(b, errs):  # the main path: search, blend, chart, units, saved place
     pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate')
     expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
     pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_function('__wn.data?.checked')
-    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_have_count(0); expect(pg.locator('#body dl')).to_have_count(0); pg.click('text=Compare 8 forecasts'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_contain_text('Humidity'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_have_count(0); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired)')
-    eq(pg.inner_text('.cmp .mid th'), 'Blend of 8', 'blend label'); assert pg.inner_text('.cmp .mid td >> nth=0')[:-1] in pg.inner_text('.hero strong'), 'big number is the blend'
-    assert 'far' in (pg.locator('.cmp tr', has_text='CMA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
+    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_have_count(0); expect(pg.locator('#body dl')).to_have_count(0); pg.click('text=Compare 7 forecasts'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_contain_text('Humidity'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_have_count(0); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 8, 'one blend row + 7 sources (one retired)')
+    eq(pg.inner_text('.cmp .mid th'), 'Blend of 7', 'blend label'); assert pg.inner_text('.cmp .mid td >> nth=0')[:-1] in pg.inner_text('.hero strong'), 'big number is the blend'
+    assert 'far' in (pg.locator('.cmp tr', has_text='NOAA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
     pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; x = lambda f: b0['x'] + b0['width'] * f
     pg.mouse.move(x(.05), y); pg.mouse.down(); pg.mouse.move(x(.3), y, steps=4); pg.mouse.move(x(.5), y, steps=4); pg.mouse.up(); pg.wait_for_timeout(300)
-    off = pg.evaluate('__wn.offset'); assert 21 < off < 25, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#tlabel')).to_contain_text('your time')
+    off = pg.evaluate('__wn.offset'); assert 10 < off < 12.6, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#tlabel')).to_contain_text('your time')
     expect(pg.locator('.lab.city b')).to_have_count(0, timeout=5000)
     pg.click('#save'); expect(pg.locator('#saved')).to_contain_text('Oymyakon'); pg.click('#units'); expect(pg.locator('.hero strong')).to_contain_text('°C'); pg.keyboard.press('Escape'); expect(pg.locator('#panel')).to_be_hidden()
     pg.click('#nowb'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_function('__wn.data?.checked'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
@@ -93,13 +93,19 @@ def touch(b, errs):  # fingers: shaky taps count, the tapped spot stays visible,
     swipe(200, 560, 5, 5); pg.wait_for_selector('.chart'); pg.wait_for_timeout(2500); m = pg.evaluate("(()=>{const m=document.querySelector('.lab.sel').getBoundingClientRect();return m.top})()"); assert 100 < m < 380, f'marker at {m}, hidden by the panel'
     pg.wait_for_function('__wn.data.checked'); pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); s0 = pg.evaluate("document.querySelector('#panel').scrollTop")
     swipe(200, k['y'] + 90, 0, -80); pg.wait_for_timeout(400); eq(pg.evaluate('__wn.offset'), 0, 'time after scrolling past the chart')
-    pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); swipe(80, k['y'] + 60, 150, 0); pg.wait_for_timeout(300); o = pg.evaluate('__wn.offset'); assert 24 < o < 38, f'dragging sideways gave {o}'; shot(pg, 'touch.png')
+    pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); swipe(80, k['y'] + 60, 150, 0); pg.wait_for_timeout(300); o = pg.evaluate('__wn.offset'); assert 12 < o < 19, f'dragging sideways gave {o}'; shot(pg, 'touch.png')
 
 def refill(b, errs):  # over the per-minute limit: show what there is, then fill in the rest without being asked
     mock.MODE = 'met'; ALLOWED.append('429'); pg = open_page(b, errs, LOW + ";window.__wnRetry=2500"); pg.evaluate("void __wn.openPoint(63.46,142.79,{title:'Oymyakon'})"); expect(pg.locator('#body')).to_contain_text('one source')
-    mock.MODE = 'ok'; expect(pg.locator('#body')).to_contain_text('Compare 8 forecasts', timeout=15000)
+    mock.MODE = 'ok'; expect(pg.locator('#body')).to_contain_text('Compare 7 forecasts', timeout=15000)
 
-ALL = dict(refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+def station(b, errs):  # a nearby station is warmer than the forecast: say so, and nudge the temperature towards it
+    mock.ELEV = 40; pg = open_page(b, errs, LOW + ";localStorage.setItem('wn.imperial','false')"); go = "([a,o])=>void __wn.openPoint(a,o,{title:'Tel Aviv'})"; pg.evaluate(go, [32.03, 34.88]); pg.wait_for_function('__wn.data?.checked'); raw = pg.evaluate("__wn.data.h.temperature_2m.slice()")
+    mock.STATION_TEMP = lambda s: 40.0 if s != 'LLBG' else pg_temp; pg_temp = pg.evaluate("(()=>{const h=__wn.data.h,i=h.time.findIndex(t=>t>Date.now()/1e3)-1;return h.temperature_2m[i]})()") + 3
+    pg.reload(); pg.wait_for_selector('body.ready'); pg.evaluate(go, [32.03, 34.88]); pg.wait_for_function('__wn.data?.shift'); expect(pg.locator('.obs')).to_contain_text('measured at Tel-aviv'); d = pg.evaluate("(r=>{const h=__wn.data.h,i=h.time.findIndex(t=>t>Date.now()/1e3)-1;return [h.temperature_2m[i]-r[i],h.temperature_2m[i+20]-r[i+20]]})", raw)
+    assert 1 < d[0] < 3.2, d; assert abs(d[1]) < .01, d; expect(pg.locator('#body')).to_contain_text('Next 24 hours')
+
+ALL = dict(station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()

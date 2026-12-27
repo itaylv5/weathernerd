@@ -4,8 +4,8 @@ Updated 2026-12-27 (v0.3). Live at https://itaylv5.github.io/weathernerd-app/ (e
 
 ## 1. App overview
 
-- Live 3D Earth. Click or search any point for current conditions, a draggable 48 h chart, a ~10 day outlook and secondary stats. Save places for quick access.
-- **Every place forecast is a blend** of up to eight national weather models (ECMWF, NOAA, DWD, Canada, Météo-France, UK Met Office, JMA, CMA; all through Open-Meteo) plus MET Norway. The panel lists what each one says and how far they agree.
+- Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (the globe's slider still covers 48 h), a ~10 day outlook and secondary stats. Save places for quick access.
+- **Every place forecast is a blend:** half Open-Meteo's "best match" (the best local model), half the average of six global models (ECMWF 9 km, NOAA, DWD, Canada, Météo-France, UK Met Office) and MET Norway. Real readings from nearby airport stations then nudge the next few hours. The panel lists what each source says.
 - Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
 - For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
 
@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then ten end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then eleven end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -75,8 +75,9 @@ There is no dev server, watch mode, linter or type checker.
 **Files:** `src/main.js` (scene, feeds, panel), and pure, unit-tested modules: `geo.js`, `units.js`, `grid.js`, `metno.js`, `consensus.js`, `budget.js`.
 
 **Accuracy rules to keep**
-- Blend: numbers are the average with far outliers dropped; rain and snow are the plain average; sky is the most common answer; wind direction is a speed-weighted average. Daily highs and lows are blended from each source's own daily figure.
-- Open-Meteo's "best match" is not counted in the blend, because it reuses one of the same models. It supplies the fields only it has (visibility, UV, CAPE, snow depth).
+- Blend (`consensus.js`): weighted average with far outliers dropped (never the local model); rain and snow keep every source; sky is the most common answer. Daily highs and lows come from each source's own daily figure.
+- Weights come from a check on 27 Dec 2026: 15,424 hourly readings, 235 stations, 15 regions, last 3 days. Mean temperature error: old equal blend of eight 1.17 °C, best match alone 1.00, this blend 0.97. JMA (1.96) and CMA (2.61) were dropped. That measures short lead times only; days ahead are `[UNVERIFIED]`.
+- Stations (`stations.js`): up to three within 50 km and 150 m of height, reading under 90 min old. On neighbours held out from the correction it cut the error 9% now, 4% at +3 h, about 0 after 9 h. `assets/stations.json` is built by `tools/make-stations.py`. Source: Iowa Environmental Mesonet; one small request per station.
 - Rain, snow and gusts are stamped at the END of their hour. MET Norway is shifted to match.
 - Every feed stores when its data was made. `SHELF` in `main.js` says how long that counts as current; after that it is shown as old. Radar disappears after 2 h, aurora after 3 h.
 - The time slider ends where the global forecast ends. If the whole grid is in the past, the colours are removed.
@@ -87,7 +88,7 @@ There is no dev server, watch mode, linter or type checker.
 - The colour layer, including its smoothing, runs in a shader (`fieldMat`). `TIERS` lowers resolution and wind particles if frames stay slower than ~25 per second.
 - The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
 
-**Borders:** Natural Earth 50m, with one edit the owner asked for: `src/borders.js` redraws the line so Israel includes Jerusalem.
+**Borders:** Natural Earth 50m. `src/borders.js` swaps in accurate OpenStreetMap stretches for the Israel–West Bank line (all of Jerusalem inside Israel, as the owner asked) and the Jordan River; made by `tools/make-borders.cjs`.
 
 **Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
 
@@ -95,11 +96,11 @@ There is no dev server, watch mode, linter or type checker.
 
 **Crash report (2026-12-26):** the owner saw v0.2 crash after about a minute. It could not be reproduced: memory stayed flat over 75-125 s idle, zooming, and playing time. v0.2.1 cuts peak graphics memory (4K instead of 8K Earth, 1.5x pixel ratio cap, fewer tiles), handles a lost WebGL context, and starts in Low power after a crash. Whether that fixes it is `[UNVERIFIED]`.
 
-**Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 15.
+**Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 16.
 
 **Gaps**
 - City labels and global colours use one source (best match), so a label can differ from the blend until that place is opened.
-- The models share observations, and some share boundary data, so agreement is not proof. There are no station readings.
+- The models share observations, and some share boundary data, so agreement is not proof. Station readings adjust temperature only.
 - Air quality, waves, quakes, aurora and radar each come from a single source.
 - The call count is per browser; it can't see other devices on the same connection.
 - Real phones and GPUs, Safari and Firefox are `[UNVERIFIED]`. MET Norway asks apps to identify themselves; a `file://` page sends no useful origin `[UNVERIFIED]`. Esri's tile terms for this use are `[UNVERIFIED]`.
