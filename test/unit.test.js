@@ -67,4 +67,4 @@ test('call budget and back-off', () => {
   for (let i = 0; i < 4; i++) { assert.equal(b.wait(96), 0); b.spend(96); } assert.ok(b.wait(96) > 59000); now += 61000; assert.equal(b.wait(96), 0); assert.equal(b.today(), 384); now += 864e5; assert.equal(b.today(), 0);
   assert.equal(retryDelay({ message: 'Daily API request limit exceeded' }, 0), 36e5); assert.equal(retryDelay({ status: 429, message: '' }, 0), 65000); assert.equal(retryDelay({ message: 'x' }, 1), 30000); assert.equal(retryDelay({ message: 'x' }, 50), 6e5);
 });
-test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourIndex(h, 25), 1); assert.equal(hourIndex(h, 5), 0); assert.equal(hourIndex(h, 99), 2); });
+test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourIndex(h, 25), 1); assert.equal(hourIndex(h, 5), 0); assert.equal(hourIndex(h, 99), 2); const H = { time: [0, 1, 2, 3].map(x => 1e9 + x * 3600) }; for (const [t, i] of [[-5, 0], [0, 0], [3599, 0], [3600, 1], [9000, 2], [10800, 3], [1e6, 3]]) assert.equal(hourIndex(H, 1e9 + t), i); });

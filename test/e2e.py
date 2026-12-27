@@ -20,8 +20,8 @@ LOW = "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','true')"
 def desktop(b, errs):  # the main path: search, blend, chart, units, saved places
     pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate')
     expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
-    pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_selector('.cmp', state='attached')
-    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_be_hidden(); expect(pg.locator('#body dl')).to_be_hidden(); pg.click('text=Compare 8 forecasts'); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired)')
+    pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_function('__wn.data?.checked')
+    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_have_count(0); expect(pg.locator('#body dl')).to_have_count(0); pg.click('text=Compare 8 forecasts'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_contain_text('Humidity'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_have_count(0); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired)')
     eq(pg.inner_text('.cmp .mid th'), 'Blend of 8', 'blend label'); assert pg.inner_text('.cmp .mid td >> nth=0')[:-1] in pg.inner_text('.hero strong'), 'big number is the blend'
     assert 'far' in (pg.locator('.cmp tr', has_text='CMA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
     pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; x = lambda f: b0['x'] + b0['width'] * f
@@ -29,7 +29,7 @@ def desktop(b, errs):  # the main path: search, blend, chart, units, saved place
     off = pg.evaluate('__wn.offset'); assert 21 < off < 25, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#tlabel')).to_contain_text('your time')
     expect(pg.locator('.lab.city b')).to_have_count(0, timeout=5000)
     pg.click('#save'); expect(pg.locator('#saved')).to_contain_text('Oymyakon'); pg.click('#units'); expect(pg.locator('.hero strong')).to_contain_text('°C'); pg.keyboard.press('Escape'); expect(pg.locator('#panel')).to_be_hidden()
-    pg.click('#nowb'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_selector('.cmp', state='attached'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
+    pg.click('#nowb'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_function('__wn.data?.checked'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
 
 def globe(b, errs):  # layers, events, smooth zoom, satellite, clicking the map; idle means no redraws
     pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid && document.querySelectorAll('.lab.city').length>3")
@@ -51,7 +51,7 @@ def phone(b, errs):  # Open-Meteo has hit its limit: MET Norway carries on and t
 
 def offline(b, errs):  # every forecast service down
     mock.MODE = 'none'; ALLOWED.extend(['429', '503']); pg = open_page(b, errs, LOW); pg.evaluate("__wn.openPoint(10,10)"); expect(pg.locator('#body')).to_contain_text('No forecast service answered')
-    mock.MODE = 'ok'; pg.click('#retry'); pg.wait_for_selector('.cmp', state='attached')
+    mock.MODE = 'ok'; pg.click('#retry'); pg.wait_for_function('__wn.data?.checked')
 
 def resume(b, errs):  # one failed batch: only the missing batches are fetched again, even after a reload
     mock.MODE = 'gridfail'; ALLOWED.append('503'); pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.feeds['Global forecast']?.state=='bad'"); first = len(mock.gridcalls); eq(first, 4, 'first burst stays under the per-minute cap')
@@ -76,7 +76,26 @@ def crash(b, errs):  # the browser takes the graphics away, then the tab dies: t
     pg.evaluate("localStorage['wn.low']='false'"); pg.reload(); pg.wait_for_selector('body.ready'); eq(pg.evaluate("localStorage['wn.low']"), 'false', 'an ordinary reload is not a crash')
     pg.evaluate("addEventListener('pagehide',()=>sessionStorage.setItem('wn.open','1'))"); pg.reload(); expect(pg.locator('#toast')).to_contain_text('closed unexpectedly'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'starts light after a crash')
 
-ALL = dict(crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+LABEL = "(()=>{for(const e of document.querySelectorAll('.lab.city span')){const b=e.getBoundingClientRect();if(b.left>%d&&b.right<%d&&b.top>%d&&b.bottom<%d)return [b.left+b.width/2,b.top+b.height/2,e.firstChild.textContent.trim()]}})()"
+def mouse(b, errs):  # city names must not block the globe: scroll, drag and click on them
+    pg = open_page(b, errs, LOW); pg.wait_for_function("document.querySelectorAll('.lab.city b').length>5"); L = LABEL % (330, 1000, 60, 480)
+    x, y, n = pg.evaluate(L); a = pg.evaluate('__wn.view.alt'); pg.mouse.move(x, y); eq(pg.evaluate("document.querySelector('#globe').style.cursor"), 'pointer', 'hand over a city name'); pg.mouse.wheel(0, -120); pg.wait_for_function(f'__wn.view.alt<{a * .85}')
+    pg.wait_for_timeout(1500); x, y, n = pg.evaluate(L); lon = pg.evaluate('__wn.view.lon'); pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x - 90, y, steps=6); pg.wait_for_timeout(120); pg.mouse.up(); assert abs(pg.evaluate('__wn.view.lon') - lon) > 1, 'drag starting on a label'
+    expect(pg.locator('#panel')).to_be_hidden(); pg.wait_for_timeout(1200); x, y, n = pg.evaluate(L); pg.mouse.click(x, y); eq(pg.inner_text('#body h1'), n, 'clicking a city name opens it'); pg.wait_for_selector('.chart')
+    pg.set_viewport_size(dict(width=1000, height=640)); pg.wait_for_timeout(400); pg.click('#q'); pg.keyboard.type('sao pau'); eq('São Paulo' in pg.inner_text('#results'), True, 'search ignores accents')
+
+def touch(b, errs):  # fingers: shaky taps count, the tapped spot stays visible, scrolling past the chart keeps the time
+    pg = open_page(b, errs, LOW, viewport=dict(width=390, height=844), device_scale_factor=2, has_touch=True, is_mobile=True); pg.wait_for_timeout(1500); c = pg.context.new_cdp_session(pg)
+    def swipe(x, y, dx, dy, n=6):
+        c.send('Input.dispatchTouchEvent', dict(type='touchStart', touchPoints=[dict(x=x, y=y)]))
+        for i in range(1, n + 1): c.send('Input.dispatchTouchEvent', dict(type='touchMove', touchPoints=[dict(x=x + dx * i / n, y=y + dy * i / n)])); pg.wait_for_timeout(16)
+        c.send('Input.dispatchTouchEvent', dict(type='touchEnd', touchPoints=[]))
+    swipe(200, 560, 5, 5); pg.wait_for_selector('.chart'); pg.wait_for_timeout(2500); m = pg.evaluate("(()=>{const m=document.querySelector('.lab.sel').getBoundingClientRect();return m.top})()"); assert 100 < m < 380, f'marker at {m}, hidden by the panel'
+    pg.wait_for_function('__wn.data.checked'); pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); s0 = pg.evaluate("document.querySelector('#panel').scrollTop")
+    swipe(200, k['y'] + 90, 0, -80); pg.wait_for_timeout(400); eq(pg.evaluate('__wn.offset'), 0, 'time after scrolling past the chart')
+    pg.locator('.chart').scroll_into_view_if_needed(); pg.wait_for_timeout(300); k = pg.locator('.chart').bounding_box(); swipe(80, k['y'] + 60, 150, 0); pg.wait_for_timeout(300); o = pg.evaluate('__wn.offset'); assert 24 < o < 38, f'dragging sideways gave {o}'; shot(pg, 'touch.png')
+
+ALL = dict(mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()

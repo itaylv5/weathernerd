@@ -23,7 +23,11 @@ export const chill = (t, w) => t <= 10 && w * 3.6 > 4.8 ? 13.12 + .6215 * t - 11
 export const feels = (t, w, rh) => t <= 10 ? chill(t, w) : t + .33 * (rh / 100 * 6.105 * Math.exp(17.27 * t / (237.7 + t))) - .7 * w - 4;
 export const coord = (a, o) => `${Math.abs(a).toFixed(2)}°${a >= 0 ? 'N' : 'S'} ${Math.abs(o).toFixed(2)}°${o >= 0 ? 'E' : 'W'}`;
 // index of the hour that contains t (first/last hour when t is outside the series)
-export function hourIndex(h, t) { let i = h.time.findIndex(x => x > t) - 1; return i < 0 ? (h.time[0] > t ? 0 : h.time.length - 1) : i; }
+export function hourIndex(h, t) {
+  const T = h.time, n = T.length, g = Math.floor((t - T[0]) / 3600); // hourly series: jump straight there, then check
+  if (g >= 0 && g < n && T[g] <= t && (g === n - 1 || T[g + 1] > t)) return g;
+  const i = T.findIndex(x => x > t) - 1; return i < 0 ? (T[0] > t ? 0 : n - 1) : i;
+}
 export function sunAt(ms) {
   const n = ms / 864e5 - 10957.5, g = (357.529 + .98560028 * n) * D2R, q = 280.459 + .98564736 * n, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D2R, e = 23.439 * D2R;
   const dec = Math.asin(Math.sin(e) * Math.sin(L)) * R2D, ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) * R2D, gmst = (18.697374558 + 24.06570982441908 * n) * 15; return pos(dec, wrap((ra - gmst) % 360));

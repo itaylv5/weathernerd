@@ -1,6 +1,6 @@
 # weathernerd: handoff
 
-Updated 2026-12-26 (v0.2). `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
+Updated 2026-12-27 (v0.3). Live at https://itaylv5.github.io/weathernerd-app/ (every push to `main` publishes). `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
 
 ## 1. App overview
 
@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then six end-to-end scenarios in parallel (about 1 min)
+npm test             # unit tests, then nine end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -86,6 +86,10 @@ There is no dev server, watch mode, linter or type checker.
 - Nothing is drawn unless something calls `invalidate()` or is animating. Cap: 60 fps while moving, 30 otherwise and in Low power. Moving wind rests after 3 minutes without input.
 - The colour layer, including its smoothing, runs in a shader (`fieldMat`). `TIERS` lowers resolution and wind particles if frames stay slower than ~25 per second.
 - The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
+
+**Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
+
+**Panel (v0.3):** `renderPanel()` builds a list of sections and `paint()` touches only those that changed. Folded sections aren't built.
 
 **Crash report (2026-12-26):** the owner saw v0.2 crash after about a minute. It could not be reproduced: memory stayed flat over 75-125 s idle, zooming, and playing time. v0.2.1 cuts peak graphics memory (4K instead of 8K Earth, 1.5x pixel ratio cap, fewer tiles), handles a lost WebGL context, and starts in Low power after a crash. Whether that fixes it is `[UNVERIFIED]`.
 
