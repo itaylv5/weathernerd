@@ -6,7 +6,7 @@ export function makeBudget(store, now = () => Date.now()) {
     today() { const b = store.get('budget', {}); return b.d === day() ? b.n : 0; },
     spend(n) { store.set('budget', { d: day(), n: this.today() + n }); store.set('calls', [...log(), [now(), n]]); },
     // ms to wait before n more calls fit under the per-minute cap
-    wait(n, cap = 480) { const l = log(); let used = l.reduce((s, c) => s + c[1], 0); if (used + n <= cap) return 0; for (const c of l) { used -= c[1]; if (used + n <= cap) return c[0] + 60500 - now(); } return 60500; }
+    wait(n, cap = 390) { const l = log(); let used = l.reduce((s, c) => s + c[1], 0); if (used + n <= cap) return 0; for (const c of l) { used -= c[1]; if (used + n <= cap) return c[0] + 60500 - now(); } return 60500; }
   };
 }
 // How long to back off after a failure

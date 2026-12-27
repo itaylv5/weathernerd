@@ -56,15 +56,15 @@ test('blend: replaces the base numbers hourly and daily, and copes with short fo
   assert.equal(blend(base(), [series('a', 1)]).h.temperature_2m[0], 99);
 });
 test('opinions: agreement levels and coverage', () => {
-  const ok = opinions([series('a', 1), series('b', 1.5)], t0 + 3600); assert.equal(ok.worst, 0); assert.equal(ok.of, 2); assert.equal(ok.wet, 0);
+  const ok = opinions([series('a', 1), series('b', 1.5)], t0 + 3600); assert.equal(ok.worst, 0); assert.equal(ok.of, 2); assert.equal(ok.wet, 0); assert.equal(opinions([1, 1, 1.5, 1.2, 1, 9, 17].map(v => series('s', v)), t0).worst, 0);
   assert.equal(opinions([series('a', 1), series('b', 9)], t0).worst, 2); assert.equal(opinions([series('a', 1), series('b', 9)], t0 + 90 * 3600), null); assert.equal(opinions([series('a', 1)], t0), null);
 });
 test('split a multi-model reply, skipping empty models', () => {
-  const [x, y] = Object.keys(MODELS), l = splitModels({ hourly: { time: [1, 2], [`temperature_2m_${x}`]: [1, 2], [`temperature_2m_${y}`]: [null, null] } }); assert.equal(l.length, 1); assert.deepEqual(l[0].h.precipitation, [null, null]);
+  const [x, y] = Object.keys(MODELS), l = splitModels({ hourly: { time: [1, 2], [`temperature_2m_${x}`]: [1, 2], [`temperature_2m_${y}`]: [null, null] } }); assert.equal(l.length, 1); assert.deepEqual(splitModels({ hourly: { time: [1, 2], [`temperature_2m_${x}`]: [1, 2], [`precipitation_${x}`]: [-.1, .3] } })[0].h.precipitation, [0, .3]); assert.deepEqual(l[0].h.precipitation, [null, null]);
 });
 test('call budget and back-off', () => {
   let now = DAY; const m = {}, b = makeBudget({ get: (k, d) => m[k] ?? d, set: (k, v) => { m[k] = v; } }, () => now);
-  for (let i = 0; i < 5; i++) { assert.equal(b.wait(96), 0); b.spend(96); } assert.ok(b.wait(96) > 59000); now += 61000; assert.equal(b.wait(96), 0); assert.equal(b.today(), 480); now += 864e5; assert.equal(b.today(), 0);
+  for (let i = 0; i < 4; i++) { assert.equal(b.wait(96), 0); b.spend(96); } assert.ok(b.wait(96) > 59000); now += 61000; assert.equal(b.wait(96), 0); assert.equal(b.today(), 384); now += 864e5; assert.equal(b.today(), 0);
   assert.equal(retryDelay({ message: 'Daily API request limit exceeded' }, 0), 36e5); assert.equal(retryDelay({ status: 429, message: '' }, 0), 65000); assert.equal(retryDelay({ message: 'x' }, 1), 30000); assert.equal(retryDelay({ message: 'x' }, 50), 6e5);
 });
 test('hour lookup', () => { const h = { time: [10, 20, 30] }; assert.equal(hourIndex(h, 25), 1); assert.equal(hourIndex(h, 5), 0); assert.equal(hourIndex(h, 99), 2); });

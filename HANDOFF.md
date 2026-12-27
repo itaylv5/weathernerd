@@ -5,21 +5,17 @@ Updated 2026-12-26 (v0.2). `[UNVERIFIED]` means it was assumed or never confirme
 ## 1. App overview
 
 - Live 3D Earth. Click or search any point for current conditions, a draggable 48 h chart, a ~10 day outlook and secondary stats. Save places for quick access.
-- **Every place forecast is a blend** of up to nine national weather models (ECMWF, NOAA, DWD, Canada, Météo-France, UK Met Office, JMA, CMA, KMA; all through Open-Meteo) plus MET Norway. The panel lists what each one says and how far they agree.
+- **Every place forecast is a blend** of up to eight national weather models (ECMWF, NOAA, DWD, Canada, Météo-France, UK Met Office, JMA, CMA; all through Open-Meteo) plus MET Norway. The panel lists what each one says and how far they agree.
 - Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
 - For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
 
 ### Live feed status
 
-Checked 2026-12-26 by running the built file in Chromium from a `file://` page, so cross-origin access is confirmed too:
+Checked 2026-12-26 and 27 by running the built file in Chromium from a `file://` page. **Every feed works live, cross-origin access included.** Not exercised in that run: search and "Yesterday from orbit" (the geocoding service answered a direct request; NASA GIBS was not retried).
 
-| Feed | Result |
-|---|---|
-| MET Norway, NOAA aurora and Kp, USGS, NASA EONET, RainViewer, Esri tiles | Work live in the app |
-| Open-Meteo geocoding, marine, air quality | Answer live and allow browser access |
-| **Open-Meteo forecast** (global colours, city labels, the national models in the blend) | **Not yet seen live**: this shared test address was over its daily limit. Model names, call costs and limits were read from Open-Meteo's source code |
-
-MET Norway values in the app were compared with raw NOAA GFS files (AWS) for Oymyakon, Lisbon and Sydney at +0, 12, 24 and 36 h: temperatures within 2.4 °C, pressure within 6 hPa, wind within 3.1 m/s.
+- All eight national models return data for Oymyakon, Lisbon and Sydney. KMA (South Korea) returned nothing for any of them, so it was removed.
+- The blend was compared with raw NOAA GFS files (AWS) at +0, 12 and 24 h: temperature within 2 °C, pressure within 5 hPa, wind within 1.2 m/s. GFS is one of the nine sources, so this checks the handling, not the forecast's skill.
+- The full global grid loads in about 70 s and city labels fill in alongside it.
 
 ## 2. Stack and key dependencies
 
@@ -89,11 +85,11 @@ There is no dev server, watch mode, linter or type checker.
 **Speed**
 - Nothing is drawn unless something calls `invalidate()` or is animating. Cap: 60 fps while moving, 30 otherwise and in Low power. Moving wind rests after 3 minutes without input.
 - The colour layer, including its smoothing, runs in a shader (`fieldMat`). `TIERS` lowers resolution and wind particles if frames stay slower than ~25 per second.
-- The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 480 calls a minute.
+- The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
 
 **Crash report (2026-12-26):** the owner saw v0.2 crash after about a minute. It could not be reproduced: memory stayed flat over 75-125 s idle, zooming, and playing time. v0.2.1 cuts peak graphics memory (4K instead of 8K Earth, 1.5x pixel ratio cap, fewer tiles), handles a lost WebGL context, and starts in Low power after a crash. Whether that fixes it is `[UNVERIFIED]`.
 
-**Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 16.
+**Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 15.
 
 **Gaps**
 - City labels and global colours use one source (best match), so a label can differ from the blend until that place is opened.
@@ -107,6 +103,6 @@ There is no dev server, watch mode, linter or type checker.
 
 ## 7. Next steps
 
-- Confirm the Open-Meteo parts on a normal connection: open a place and check that "Compare N forecasts" lists the national models, and that the global colours load.
+- Find out which device and browser crashed, and whether v0.2.1 or later still does.
 - Try it on a real laptop and phone, and in Safari and Firefox.
 - `main.js` still holds the scene, feeds and panel together. Split it further when next changing those parts.

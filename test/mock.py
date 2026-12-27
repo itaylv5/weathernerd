@@ -26,7 +26,7 @@ def handle(r):
             for n,m in enumerate(ms):
                 X=[wx(la,lo,k-P) for k in range(264)]
                 for v in q['hourly'].split(','):
-                    ho[v+'_'+m]=[(x[v]+(20 if m=='cma_grapes_global' else (n-3)*.4) if v=='temperature_2m' else x[v]) if (m!='kma_seamless' and (m!='meteofrance_seamless' or k<96+P)) else None for k,x in enumerate(X)]
+                    ho[v+'_'+m]=[(x[v]+(20 if m=='cma_grapes_global' else (n-3)*.4) if v=='temperature_2m' else x[v]) if ((m!='meteofrance_seamless' or k<96+P)) else None for k,x in enumerate(X)]
             return J(dict(latitude=la,longitude=lo,elevation=741,utc_offset_seconds=36000,timezone_abbreviation='GMT+10',hourly=ho))
         out=[]
         for la,lo in zip(q['latitude'].split(','),q['longitude'].split(',')):

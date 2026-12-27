@@ -13,6 +13,7 @@ def open_page(b, errs, init='', **kw):
     pg.on('console', lambda m: errs.append(m.text + ' ' + (m.location or {}).get('url', '')) if m.type == 'error' or 'INVALID' in m.text else None)
     pg.route(lambda u: u.startswith('http'), mock.handle); pg.set_default_timeout(45000); pg.goto(F); pg.wait_for_selector('body.ready'); return pg
 shot = lambda pg, n: pg.screenshot(path=str(mock.OUT / n), timeout=60000)
+FAST = "setInterval(()=>localStorage.setItem('wn.calls','[]'),200)"  # don't sit out the per-minute cap
 def eq(a, b, m): assert a == b, f'{m}: got {a!r}, wanted {b!r}'
 LOW = "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','true')"
 
@@ -20,7 +21,7 @@ def desktop(b, errs):  # the main path: search, blend, chart, units, saved place
     pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate')
     expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
     pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_selector('.cmp', state='attached')
-    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_be_hidden(); expect(pg.locator('#body dl')).to_be_hidden(); pg.click('text=Compare 8 forecasts'); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired, one empty)')
+    eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_be_hidden(); expect(pg.locator('#body dl')).to_be_hidden(); pg.click('text=Compare 8 forecasts'); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 9, 'one blend row + 8 sources (one retired)')
     eq(pg.inner_text('.cmp .mid th'), 'Blend of 8', 'blend label'); assert pg.inner_text('.cmp .mid td >> nth=0')[:-1] in pg.inner_text('.hero strong'), 'big number is the blend'
     assert 'far' in (pg.locator('.cmp tr', has_text='CMA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
     pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; x = lambda f: b0['x'] + b0['width'] * f
@@ -53,12 +54,12 @@ def offline(b, errs):  # every forecast service down
     mock.MODE = 'ok'; pg.click('#retry'); pg.wait_for_selector('.cmp', state='attached')
 
 def resume(b, errs):  # one failed batch: only the missing batches are fetched again, even after a reload
-    mock.MODE = 'gridfail'; ALLOWED.append('503'); pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.feeds['Global forecast']?.state=='bad'"); first = len(mock.gridcalls); eq(first, 5, 'first burst stays under the per-minute cap')
-    pg.wait_for_timeout(500); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.wait_for_function('__wn.gridSaved'); eq(len(mock.gridcalls), 9, 'grid requests in total'); eq(len(set(mock.gridcalls)), 8, 'distinct batches')
+    mock.MODE = 'gridfail'; ALLOWED.append('503'); pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.feeds['Global forecast']?.state=='bad'"); first = len(mock.gridcalls); eq(first, 4, 'first burst stays under the per-minute cap')
+    pg.wait_for_timeout(500); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.evaluate(FAST); pg.wait_for_function('__wn.gridSaved'); eq(len(mock.gridcalls), 9, 'grid requests in total'); eq(len(set(mock.gridcalls)), 8, 'distinct batches')
     pg.reload(); pg.wait_for_function('__wn.grid?.full'); pg.wait_for_timeout(1000); eq(len(mock.gridcalls), 9, 'cached grid is reused')
 
 def old(b, errs):  # a day later with the grid service down: colours are marked old, time stops where the data stops, then colours go
-    pg = open_page(b, errs, LOW); pg.wait_for_function('__wn.grid'); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.wait_for_function('__wn.gridSaved')
+    pg = open_page(b, errs, LOW); pg.wait_for_function('__wn.grid'); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.evaluate(FAST); pg.wait_for_function('__wn.gridSaved')
     H = 36e5; at = pg.evaluate('__wn.grid.t0*1000'); mock.MODE = 'none'; ALLOWED.extend(['429', '503'])
     shift = lambda h: "(()=>{const N=Date.now.bind(Date),D=Date,o=%d-N();Date.now=()=>N()+o;window.Date=class extends D{constructor(...a){a.length?super(...a):super(N()+o)}}})()" % (at + h * H)
     p2 = pg.context.new_page(); p2.set_default_timeout(45000); p2.add_init_script(shift(40)); p2.route(lambda u: u.startswith('http'), mock.handle); p2.goto(F); p2.wait_for_selector('body.ready'); p2.wait_for_function('__wn.grid')

@@ -5,7 +5,7 @@
 //  - wind direction: the average direction, weighted by wind speed
 import { D2R, R2D, hourIndex, lerp, ok } from './geo.js';
 
-export const MODELS = { ecmwf_ifs025: 'ECMWF, Europe', gfs_seamless: 'NOAA GFS, US', icon_seamless: 'DWD ICON, Germany', gem_seamless: 'GEM, Canada', meteofrance_seamless: 'Météo-France', ukmo_seamless: 'Met Office, UK', jma_seamless: 'JMA, Japan', cma_grapes_global: 'CMA, China', kma_seamless: 'KMA, South Korea' };
+export const MODELS = { ecmwf_ifs025: 'ECMWF, Europe', gfs_seamless: 'NOAA GFS, US', icon_seamless: 'DWD ICON, Germany', gem_seamless: 'GEM, Canada', meteofrance_seamless: 'Météo-France', ukmo_seamless: 'Met Office, UK', jma_seamless: 'JMA, Japan', cma_grapes_global: 'CMA, China' };
 export const BV = ['temperature_2m', 'apparent_temperature', 'relative_humidity_2m', 'dew_point_2m', 'precipitation', 'snowfall', 'weather_code', 'cloud_cover', 'pressure_msl', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m'];
 const FAR = { temperature_2m: 3, apparent_temperature: 4, relative_humidity_2m: 15, dew_point_2m: 4, cloud_cover: 40, pressure_msl: 3, wind_speed_10m: 3, wind_gusts_10m: 6 }; // never drop a source closer than this
 
@@ -36,7 +36,9 @@ export function splitModels(d) {
   const out = [];
   for (const [id, name] of Object.entries(MODELS)) {
     const T = d.hourly[`temperature_2m_${id}`]; if (!T || !T.some(ok)) continue;
-    const h = { time: d.hourly.time }; for (const v of BV) h[v] = d.hourly[`${v}_${id}`] || T.map(() => null); out.push({ name, h });
+    const h = { time: d.hourly.time }; for (const v of BV) h[v] = d.hourly[`${v}_${id}`] || T.map(() => null);
+    for (const v of ['precipitation', 'snowfall']) h[v] = h[v].map(x => ok(x) ? Math.max(0, x) : null); // ECMWF's can dip just below zero
+    out.push({ name, h });
   }
   return out;
 }
@@ -74,6 +76,7 @@ export function opinions(sources, t) {
   if (S.length < 2) return null;
   const far = { temp: 3, wind: 3, hi: 3, lo: 3, wet: Infinity }, mid = {}, level = {};
   const LIM = { temp: [1.2, 2.5], wind: [1.5, 3], hi: [1.2, 2.5], lo: [1.2, 2.5], wet: [2, 6] };
-  for (const k in far) { const a = S.map(s => s[k]).filter(ok); mid[k] = center(a, far[k]); const dev = a.length > 1 ? mean(a.map(v => Math.abs(v - mid[k]))) : null; level[k] = dev === null ? null : dev < LIM[k][0] ? 0 : dev < LIM[k][1] ? 1 : 2; }
+  for (const k in far) { const a = S.map(s => s[k]).filter(ok); mid[k] = center(a, far[k]); const off = a.map(v => Math.abs(v - mid[k])), dev = a.length < 2 ? null : k === 'wet' ? mean(off) : median(off); // one or two odd sources don't make a disagreement
+     level[k] = dev === null ? null : dev < LIM[k][0] ? 0 : dev < LIM[k][1] ? 1 : 2; }
   const wetN = S.filter(s => ok(s.wet)); return { S, mid, level, worst: Math.max(...Object.values(level).filter(ok)), wet: wetN.filter(s => s.wet >= .2).length, of: wetN.length };
 }
