@@ -43,7 +43,7 @@ There is no dev server, watch mode, linter or type checker.
 - `weathernerd.html`, `out.js` and `cities.gz` are generated and gitignored. Edit `src/`, never the HTML output.
 - Don't develop inside a claude.ai artifact or chat preview: its content security policy blocks every feed. The app shows a "can't reach the live feeds" dialog there.
 - `three-globe` is a dependency only for its night image; its code isn't used.
-- `assets/earth-day.jpg` (4096x2048) is NASA Blue Marble (land, sea ice and topography, public domain), shaded and colour-graded by `tools/bake-earth.py`. Source images came from the franky-adl/threejs-earth repository; paths in the script need editing to rerun it.
+- `assets/earth-day.jpg` (4096x2048) is NASA Blue Marble (land, sea ice and topography, public domain), shaded and colour-graded by `tools/bake-earth.py`. Source images came from the franky-adl/threejs-earth repository; run it with the path to that folder.
 - The browser needs WebGL and `DecompressionStream`.
 - Tests use Chromium with SwiftShader, so their frame rate says nothing about real GPUs.
 - Client state: `localStorage` keys prefixed `wn.` (units, layer, toggles, camera, daily call count) and the IndexedDB database `weathernerd` (forecast grid). Clear both when testing first load.

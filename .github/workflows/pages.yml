@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   publish:
+    if: ${{ !github.event.repository.private }} # free accounts can only publish public repositories
     runs-on: ubuntu-latest
     environment:
       name: github-pages
