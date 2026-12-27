@@ -6,7 +6,7 @@ Updated 2026-12-27 (v0.3). Live at https://itaylv5.github.io/weathernerd-app/ (e
 
 - Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (the globe's slider still covers 48 h), a ~10 day outlook and secondary stats. Save places for quick access.
 - **Every place forecast is a blend:** half Open-Meteo's "best match" (the best local model), half the average of six global models (ECMWF 9 km, NOAA, DWD, Canada, Météo-France, UK Met Office) and MET Norway. Real readings from nearby airport stations then nudge the next few hours. The panel lists what each source says.
-- Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
+- A short list of natural events and interesting weather. Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
 - For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
 
 ### Live feed status
@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then twelve end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then thirteen end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -93,6 +93,8 @@ There is no dev server, watch mode, linter or type checker.
 **Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
 
 **Radar (v0.4.1):** shown on "Rain and snow" only, as the owner asked, and downloaded only once that view opens.
+
+**Right-hand column (v0.5):** "Natural events" (USGS, NASA EONET, GDACS; ranked and capped in `happening.js`) and "Interesting weather" (extremes of the coarse grid, US tornado, flash flood and extreme wind warnings, aurora storms). Below 1180 px wide it moves into the menu. Tsunami alerts come from the US National Weather Service, so they cover US coasts and territories only; tsunami.gov's own feed blocks browsers. If that check fails the app says so: never show "no alerts" without a successful check.
 
 **Panel (v0.3):** `renderPanel()` builds a list of sections and `paint()` touches only those that changed. Folded sections aren't built.
 

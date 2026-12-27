@@ -6,6 +6,7 @@ import { JOBS, HALF, HRS, NX, NY, LAST, newRaw, applyBatch, fillGrid, halfDone, 
 import { reshapeMet, symbolCode } from '../src/metno.js';
 import { center, direction, commonest, blend, opinions, splitModels, BV, MODELS } from '../src/consensus.js';
 import { makeBudget, retryDelay } from '../src/budget.js';
+import { parseAlerts, parseGdacs, pickNatural, extra } from '../src/happening.js';
 import { nearby, nice, reading, correction, applyShift } from '../src/stations.js';
 
 const near = (a, b, e = .01) => assert.ok(Math.abs(a - b) <= e, `${a} is not within ${e} of ${b}`);
@@ -91,4 +92,17 @@ test('stations: which ones count, reading them, and the nudge', () => {
   assert.equal(correction([{ km: 10, temp: 30, model: 5, t: t0 }]), null); const c = correction([{ km: 10, temp: 13, model: 10, t: t0 }, { km: 20, temp: 13, model: 10, t: t0 - 60 }]); assert.ok(c.shift > 1.5 && c.shift < 3); assert.equal(c.t, t0);
   const D = { h: { time: Array.from({ length: 30 }, (_, i) => t0 + i * 3600), temperature_2m: Array(30).fill(10), apparent_temperature: Array(30).fill(8), dew_point_2m: Array(30).fill(9), relative_humidity_2m: Array(30).fill(93) } };
   const X = applyShift(D, { shift: -2, t: t0 }).h; near(X.temperature_2m[0], 8); near(X.apparent_temperature[0], 6); near(X.dew_point_2m[0], 8); near(X.relative_humidity_2m[0], 100); near(X.temperature_2m[5], 10 - 2 / Math.E); assert.equal(X.temperature_2m[13], 10); assert.equal(D.h.temperature_2m[0], 10);
+});
+
+test('natural events: merge, rank and cap', () => {
+  const now = Date.now(), iso = h => new Date(now - h * 36e5).toISOString().slice(0, 19), f = (t, l, n, xy, h = 1) => ({ geometry: { type: 'Point', coordinates: xy }, properties: { eventtype: t, alertlevel: l, name: n, country: 'X', todate: iso(h), severitydata: { severity: 0, severityunit: '' } } });
+  const g = parseGdacs({ features: [f('EQ', 'Red', 'q', [100, 0]), f('FL', 'Orange', 'Flood', [20, 5]), f('TC', 'Green', 'Cyclone', [130, 10]), f('TC', 'Green', 'old', [0, 10], 60), f('DR', 'Red', 'Drought', [0, 0])] }, now); assert.deepEqual(g.map(e => e.kind), ['quake', 'other', 'storm']); assert.ok(Math.abs(now - 36e5 - g[0].t) < 2000, 'times are UTC');
+  const q = (mag, lon, h = 1) => ({ kind: 'quake', mag, lat: 0, lon, t: now - h * 36e5, title: 'M' + mag }), eo = [{ kind: 'storm', title: 'Same cyclone', lat: 11, lon: 131, t: now }, ...[1, 5000, 90].map(m => ({ kind: 'fire', title: 'fire' + m, mag: m, lat: 40, lon: -100, t: now })), { kind: 'other', cat: 'Sea and Lake Ice', lat: -60, lon: 0, t: now }];
+  assert.equal(extra(g, eo).length, 1, 'the cyclone NASA already lists is not repeated'); const p = pickNatural([q(5, 100), q(6, 10), q(4.6, 50), q(3, 60)], eo, g, 6); assert.deepEqual(p.map(e => e.title), ['M5', 'Flood', 'M6', 'Same cyclone', 'fire5000']); assert.equal(p[0].level, 'Red');
+  assert.equal(pickNatural([{ ...q(5, 0), tsunami: 0 }], [], [{ kind: 'tsunami', cat: 'Tsunami', title: 'T', lat: 0, lon: 50, t: now, level: 'Green' }]).map(e => e.title)[0], 'T');
+});
+test('US alerts: group, order, ignore ended and test messages', () => {
+  const now = Date.now(), t = h => new Date(now + h * 36e5).toISOString(), a = (event, o = {}, geometry = null) => ({ geometry, properties: { event, areaDesc: 'A', status: 'Actual', messageType: 'Alert', expires: t(1), ends: null, sent: t(0), ...o } });
+  const box = { type: 'Polygon', coordinates: [[[-90, 30], [-88, 30], [-88, 32], [-90, 32]]] }, r = parseAlerts({ features: [a('Tornado Warning', {}, box), a('Tornado Warning', {}, box), a('Tsunami Warning'), a('Tsunami Watch', { status: 'Test' }), a('Tsunami Advisory', { expires: t(-1) }), a('Flood Watch')] }, now);
+  assert.deepEqual(r.map(x => [x.event, x.n, x.tsunami]), [['Tsunami Warning', 1, true], ['Tornado Warning', 2, false]]); near(r[1].lat, 31); near(r[1].lon, -89);
 });

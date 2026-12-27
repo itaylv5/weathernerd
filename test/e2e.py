@@ -111,7 +111,13 @@ def radar(b, errs):  # rain radar shows on "Rain and snow" only, and isn't downl
     for k in ('temp', 'humid', 'wind', 'none'): pg.click(f'#layers [data-k={k}]'); pg.wait_for_function('!__wn.radar')
     pg.click('#d1 summary'); L = pg.locator('#kinds label:has([data-k=radar])'); L.click(); L.click(); pg.wait_for_function('__wn.radar'); eq(pg.get_attribute('#layers [data-k=rain]', 'aria-pressed'), 'true', 'turning radar on opens its view')
 
-ALL = dict(radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+def now(b, errs):  # the right-hand column: events, weather, tsunami status told honestly
+    mock.TSUNAMI = True; pg = open_page(b, errs, LOW, viewport=dict(width=1360, height=800)); N = pg.locator('#natural'); expect(N).to_contain_text('Tsunami Warning'); expect(N).to_contain_text('Flood in Testland'); expect(N).to_contain_text('Red alert'); expect(N).not_to_contain_text('No US tsunami')
+    eq(N.locator('button', has_text='08P').count(), 1, 'one cyclone, not two'); expect(pg.locator('#extremes')).to_contain_text('Coldest'); expect(pg.locator('#extremes')).to_contain_text('Tornado Warning'); pg.wait_for_timeout(1500); shot(pg, 'now.png')
+    N.locator('button', has_text='Flood').click(); expect(pg.locator('.event')).to_contain_text('Flood in Testland'); expect(pg.locator('#now')).to_be_hidden(); pg.click('#close'); expect(pg.locator('#now')).to_be_visible(); pg.locator('#extremes button').first.click(); pg.wait_for_selector('.chart'); pg.click('#close')
+    pg.set_viewport_size(dict(width=390, height=800)); expect(N).to_be_hidden(); pg.click('#menu'); expect(N).to_contain_text('Flood'); shot(pg, 'now-phone.png'); mock.TSUNAMI = False; pg.reload(); expect(pg.locator('.tsn').first).to_contain_text('No US tsunami alerts'); mock.MODE = 'none'; ALLOWED.extend(['503', '429']); pg.reload(); expect(pg.locator('.tsn').first).to_contain_text('Couldn’t check')
+
+ALL = dict(now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()
