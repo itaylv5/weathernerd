@@ -13,12 +13,9 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
-  publish:
+  build:
     if: ${{ !github.event.repository.private }} # free accounts can only publish public repositories
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,5 +27,12 @@ jobs:
       - run: npm run build
       - run: mkdir _site && cp weathernerd.html _site/index.html
       - uses: actions/upload-pages-artifact@v3
+  publish: # separate, so retrying it doesn't upload the site twice
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
