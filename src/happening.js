@@ -7,7 +7,8 @@ const TYPES = { TC: ['storm', 'Tropical cyclone'], FL: ['other', 'Flood'], VO: [
 export function parseGdacs(j, now = Date.now()) {
   return j.features.filter(f => f.geometry?.type === 'Point' && TYPES[f.properties.eventtype]).map(f => {
     const p = f.properties, [kind, cat] = TYPES[p.eventtype], s = p.severitydata || {};
-    return { kind, cat, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], title: String(p.name || cat).trim(), where: p.country || '', t: utc(p.todate), mag: s.severity > 0 && s.severityunit ? Math.round(s.severity * 10) / 10 : null, unit: s.severityunit || '', level: p.alertlevel, url: p.url?.report };
+    return { kind, cat, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], title: String(p.name || cat).trim(), where: p.country || '', t: Math.min(...[p.todate, p.datemodified].filter(Boolean).map(utc)), // floods carry an end date that can lie ahead
+      mag: s.severity > 0 && s.severityunit ? Math.round(s.severity * 10) / 10 : null, unit: s.severityunit || '', level: p.alertlevel, url: p.url?.report };
   }).filter(e => ok(e.lat) && ok(e.lon) && now - e.t < (e.kind === 'storm' ? 48 : 96) * HOUR);
 }
 // US National Weather Service alerts: tsunami alerts cover areas (no single point), the others come with a shape

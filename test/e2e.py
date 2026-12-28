@@ -115,9 +115,23 @@ def now(b, errs):  # the right-hand column: events, weather, tsunami status told
     mock.TSUNAMI = True; pg = open_page(b, errs, LOW, viewport=dict(width=1360, height=800)); N = pg.locator('#natural'); expect(N).to_contain_text('Tsunami Warning'); expect(N).to_contain_text('Flood in Testland'); expect(N).to_contain_text('Red alert'); expect(N).not_to_contain_text('No US tsunami')
     eq(N.locator('button', has_text='08P').count(), 1, 'one cyclone, not two'); expect(pg.locator('#extremes')).to_contain_text('Coldest'); expect(pg.locator('#extremes')).to_contain_text('Tornado Warning'); pg.wait_for_timeout(1500); shot(pg, 'now.png')
     N.locator('button', has_text='Flood').click(); expect(pg.locator('.event')).to_contain_text('Flood in Testland'); expect(pg.locator('#now')).to_be_hidden(); pg.click('#close'); expect(pg.locator('#now')).to_be_visible(); pg.locator('#extremes button').first.click(); pg.wait_for_selector('.chart'); pg.click('#close')
+    pg.set_viewport_size(dict(width=900, height=650)); expect(N).to_be_hidden(); z, k = pg.locator('#zoomb').bounding_box(), pg.locator('#dock').bounding_box(); assert z['y'] + z['height'] < k['y'], 'zoom buttons are covered by the bar'
     pg.set_viewport_size(dict(width=390, height=800)); expect(N).to_be_hidden(); pg.click('#menu'); expect(N).to_contain_text('Flood'); shot(pg, 'now-phone.png'); mock.TSUNAMI = False; pg.reload(); expect(pg.locator('.tsn').first).to_contain_text('No US tsunami alerts'); mock.MODE = 'none'; ALLOWED.extend(['503', '429']); pg.reload(); expect(pg.locator('.tsn').first).to_contain_text('Couldn’t check')
 
-ALL = dict(now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+RING = "(()=>{const e=document.querySelector('.lab.sel i').getBoundingClientRect();return [e.left+e.width/2,e.top+e.height/2]})()"
+def anchor(b, errs):  # the marker is where you clicked, and stays under the mouse while zooming and dragging
+    pg = open_page(b, errs, LOW, viewport=dict(width=1360, height=800)); pg.wait_for_timeout(800); off = lambda x, y: max(abs(p - q) for p, q in zip(pg.evaluate(RING), (x, y)))
+    for x, y, lat, lon in ((420, 440, 45, 10), (820, 250, -33, 150), (600, 380, 68, 25)):
+        pg.evaluate("v=>Object.assign(__wn.view,v)", dict(lat=lat, lon=lon, alt=.6)); pg.mouse.move(x, y); pg.mouse.wheel(0, 1); pg.wait_for_timeout(700); pg.mouse.click(x, y); pg.wait_for_selector('.chart'); pg.wait_for_timeout(1200); d = off(x, y); assert d < 1.5, f'marker {d:.1f}px from the click'
+        for _ in range(3):
+            for _ in range(4): pg.mouse.wheel(0, -150); pg.wait_for_timeout(60)
+            pg.wait_for_timeout(800); d = off(x, y); assert d < 1.5, f'marker drifted {d:.1f}px at altitude {pg.evaluate("__wn.view.alt")}'
+        for _ in range(8): pg.mouse.wheel(0, 150); pg.wait_for_timeout(60)
+        pg.wait_for_timeout(800); d = off(x, y); assert d < 1.5, f'marker drifted {d:.1f}px zooming out'
+        pg.mouse.down(); pg.mouse.move(x + 60, y - 50, steps=6); pg.wait_for_timeout(300); d = off(x + 60, y - 50); pg.mouse.up(); assert d < 1.5, f'marker {d:.1f}px from the pointer while dragging'; pg.click('#close'); pg.wait_for_timeout(500)
+    bad = pg.evaluate('''()=>{let bad=[],n=0;for(let i=0;i<400;i++){Object.assign(__wn.view,{lat:(Math.random()-.5)*150,lon:Math.random()*360-180,alt:.01*250**Math.random()});__wn.place();const x=300+Math.random()*760,y=60+Math.random()*560,a=__wn.groundAt(x,y);if(!a)continue;n++;__wn.view.alt*=.6;const ok=__wn.aim(a,x,y),q=__wn.groundAt(x,y);if(ok&&q.distanceTo(a)>__wn.view.alt*.003||!isFinite(__wn.view.lat+__wn.view.lon))bad.push([i,ok])}return [n,bad.length]}'''); assert bad[0] > 150 and bad[1] == 0, bad
+
+ALL = dict(anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()

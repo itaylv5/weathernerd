@@ -54,7 +54,7 @@ async function loadCities() {
   const o = { n, name: Array(n), key: Array(n), lat: new Float32Array(n), lon: new Float32Array(n), cc: Array(n), pop: new Uint32Array(n), v: new Float32Array(n * 3) };
   const v = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
-    const p = rows[i].split('|'); o.name[i] = p[0]; o.lat[i] = p[1] / 100; o.lon[i] = p[2] / 100; o.cc[i] = p[3]; o.pop[i] = +p[4]; o.key[i] = plain(p[0]); pos(o.lat[i], o.lon[i], 1, v).toArray(o.v, i * 3);
+    const p = rows[i].split('|'); o.name[i] = p[0]; o.lat[i] = p[1] / 1000; o.lon[i] = p[2] / 1000; o.cc[i] = p[3]; o.pop[i] = +p[4]; o.key[i] = plain(p[0]); pos(o.lat[i], o.lon[i], 1, v).toArray(o.v, i * 3);
     if (i % 20000 === 19999) await sleep(0); // keep the page responsive while this loads
   }
   C = o; relabel(); extremes();
@@ -146,18 +146,22 @@ function overlay(r, order, extra = 'c.a*op', at = 'vec2 q=vUv;') {
   }));
   m.renderOrder = order; scene.add(m); m.u = u; return m;
 }
+// Overlays sit a hair above the ground so they don't flicker. Seen from close up that gap looks like a sideways shift,
+// so it shrinks with the camera's height: everything stays on the spot it belongs to.
+const GROUND = 1.0003; let lift = 1; const height = r => GROUND + (r - GROUND) * lift, lifted = []; // [mesh, radius it was built at]
+const setLift = () => { lift = clamp(view.alt / .5, .02, 1); for (const [m, r] of lifted) m.scale.setScalar(height(r) / r); };
 const setTex = (m, cv) => { m.u.map.value.dispose(); const t = tex(new THREE.CanvasTexture(cv)); t.premultiplyAlpha = true; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; m.u.map.value = t; invalidate(); };
 // radar tiles are Web Mercator; the shader reprojects them, so nothing has to be redrawn on the CPU
 const MERC = 'float s=normalize(vP).y;if(abs(s)>.9962)discard;vec2 q=vec2(vUv.x,.5-log((1.+s)/(1.-s))/12.566370614);';
 const fieldM = overlay(1.0006, 50), radarM = overlay(1.0007, 52, 'c.a*op', MERC), auroraM = overlay(1.004, 54, 'c.a*op*(1.-dayf(vP)*.92)');
-fieldM.visible = radarM.visible = auroraM.visible = false;
+fieldM.visible = radarM.visible = auroraM.visible = false; lifted.push([fieldM, 1.0006], [radarM, 1.0007], [auroraM, 1.004]);
 
 function addBorders() {
   const lines = redraw(topoMesh(world, world.objects.countries).coordinates), v = new THREE.Vector3(); let n = 0; for (const l of lines) n += l.length - 1;
   const a = new Float32Array(n * 6); let k = 0;
   for (const l of lines) for (let i = 1; i < l.length; i++) { pos(l[i - 1][1], l[i - 1][0], 1.0009, v).toArray(a, k); pos(l[i][1], l[i][0], 1.0009, v).toArray(a, k + 3); k += 6; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
-  const s = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .34, depthWrite: false })); s.renderOrder = 56; scene.add(s); invalidate();
+  const s = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .34, depthWrite: false })); s.renderOrder = 56; scene.add(s); lifted.push([s, 1.0009]); setLift(); invalidate();
 }
 { // stars
   const a = []; for (let i = 0; i < 900; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(12); a.push(v.x, v.y, v.z); }
@@ -175,10 +179,11 @@ async function loadBase(id, u) {
 /* ───────── camera ───────── */
 const view = { lat: 40, lon: 95, alt: 2.45 };
 { const s = store.get('view'); if (s && ok(s.lat) && ok(s.lon) && ok(s.alt)) Object.assign(view, s, { alt: Math.max(s.alt, .6) }); }
-let fly = null, zt = null, spin = [0, 0], shift = 0, viewDirty = 0, movedAt = 0; // spin is in degrees per second
+let fly = null, zt = null, spin = [0, 0], shift = 0, aside = false, viewDirty = 0, movedAt = 0; // spin is in degrees per second
 const MINA = .006, MAXA = 6; if (innerWidth < innerHeight && view.alt === 2.45) view.alt = 4.6;
 let VW = 1, VH = 1; // cached canvas size: reading it from the page every frame forces a layout
 function place() {
+  setLift();
   const r = 1 + view.alt;
   pos(view.lat, view.lon, r, cam.position); cam.up.set(0, 1, 0); cam.lookAt(0, 0, 0);
   cam.near = Math.max(view.alt * .3, .0015); cam.far = r + 13;
@@ -191,42 +196,47 @@ function flyTo(lat, lon, alt) {
   const f = { a: { ...view }, lat, dlon: wrap(lon - view.lon), alt: alt ?? view.alt, t: 0 };
   const d = km(view.lat, view.lon, lat, lon) / 6371; f.hop = d * .55; f.dur = reduced ? .01 : clamp(.8 + d * .9, .8, 2.6); fly = f; invalidate();
 }
-const ray = new THREE.Raycaster(), ball = new THREE.Sphere(new THREE.Vector3(), 1.0004), hitV = new THREE.Vector3(), ndc = new THREE.Vector2();
+const ray = new THREE.Raycaster(), ball = new THREE.Sphere(new THREE.Vector3(), GROUND), hitV = new THREE.Vector3(), ndc = new THREE.Vector2();
 function pick(x, y) { ndc.set(x / VW * 2 - 1, 1 - y / VH * 2); ray.setFromCamera(ndc, cam); return ray.ray.intersectSphere(ball, hitV) ? toLL(hitV) : null; }
 const prj = new THREE.Vector3();
-function project(lat, lon, r = 1.001) {
+function project(lat, lon, r = GROUND) {
   pos(lat, lon, r, prj); if (prj.dot(cam.position) < 1.0) return null;
   prj.project(cam); return [(prj.x + 1) / 2 * VW, (1 - prj.y) / 2 * VH];
 }
-// change altitude while keeping the spot under (x, y) where it is
-function zoomAt(alt, x, y) {
-  const p = x === undefined ? null : pick(x, y); view.alt = clamp(alt, MINA, MAXA); if (!p) return;
-  place(); const q = pick(x, y); if (!q) return;
-  const lim = view.alt * 12, dl = p[0] - q[0], dn = wrap(p[1] - q[1]);
-  if (Math.abs(p[0]) < 78 && Math.abs(dl) < lim && Math.abs(dn) < lim * 2) { view.lat = clamp(view.lat + dl, -88, 88); view.lon = wrap(view.lon + dn); }
+// Turn the globe until ground point `a` (a unit vector) is exactly under screen point (x, y). False if it can't be.
+const aimQ = new THREE.Quaternion(), aimV = new THREE.Vector3();
+const groundAt = (x, y) => pick(x, y) && hitV.clone().normalize();
+function aim(a, x, y) {
+  const keep = [view.lat, view.lon]; let err = 9;
+  for (let k = 0; k < 6; k++) {
+    place(); const b = groundAt(x, y); if (!b) break; err = b.distanceTo(a); if (err < view.alt * 2e-5) return true; if (err > .7) break;
+    const [la, lo] = toLL(pos(view.lat, view.lon, 1, aimV).applyQuaternion(aimQ.setFromUnitVectors(b, a))); if (Math.abs(la) > 86) break; view.lat = la; view.lon = lo;
+  }
+  if (err < view.alt * .002) return true; [view.lat, view.lon] = keep; place(); return false;
 }
 
-const ptrs = new Map(); let moved = 0, downAt = [0, 0], pinch = null, lastMove = 0;
+const ptrs = new Map(); let moved = 0, downAt = [0, 0], pinch = null, grab = null, lastMove = 0;
 const degPerPx = () => 2 * view.alt * Math.tan(20 * D2R) / VH * R2D;
 const lonScale = () => Math.max(.2, Math.cos(view.lat * D2R));
 function pan(dx, dy) { const k = degPerPx(), l = dx * k / lonScale(), a = dy * k; view.lon = wrap(view.lon - l); view.lat = clamp(view.lat + a, -88, 88); return [-l, a]; }
-canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptrs.size === 1) { moved = 0; downAt = [e.offsetX, e.offsetY]; } spin = [0, 0]; fly = zt = pinch = null; lastMove = e.timeStamp; $('tip').hidden = true; });
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); if (ptrs.size === 1) { moved = 0; downAt = [e.offsetX, e.offsetY]; } spin = [0, 0]; fly = zt = pinch = null; grab = groundAt(e.offsetX, e.offsetY); lastMove = e.timeStamp; $('tip').hidden = true; });
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) { hover(e); return; }
   const dx = e.offsetX - p[0], dy = e.offsetY - p[1]; if (!dx && !dy) return; p[0] = e.offsetX; p[1] = e.offsetY; moved = Math.max(moved, Math.hypot(e.offsetX - downAt[0], e.offsetY - downAt[1])); invalidate();
   if (ptrs.size >= 2) {
     const [a, b] = [...ptrs.values()], n = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
-    if (pinch) { pan(n.x - pinch.x, n.y - pinch.y); place(); zoomAt(view.alt * pinch.d / n.d, n.x, n.y); } pinch = n; moved = 99; spin = [0, 0]; return;
+    if (pinch) { view.alt = clamp(view.alt * pinch.d / n.d, MINA, MAXA); if (!pinch.g || !aim(pinch.g, n.x, n.y)) { pan(n.x - pinch.x, n.y - pinch.y); place(); pinch.g = groundAt(n.x, n.y); } n.g = pinch.g; } else n.g = groundAt(n.x, n.y); pinch = n; moved = 99; spin = [0, 0]; return;
   }
-  const [l, a] = pan(dx, dy), s = Math.max(4, e.timeStamp - lastMove) / 1e3; lastMove = e.timeStamp;
-  spin = [lerp(spin[0], l / s, .5), lerp(spin[1], a / s, .5)];
+  const was = [view.lat, view.lon]; if (!grab || !aim(grab, e.offsetX, e.offsetY)) { pan(dx, dy); place(); grab = groundAt(e.offsetX, e.offsetY); } // the spot you grabbed stays under the pointer
+  const l = wrap(view.lon - was[1]), a = view.lat - was[0], s = Math.max(4, e.timeStamp - lastMove) / 1e3; lastMove = e.timeStamp;
+  const top = view.alt * 160; spin = [clamp(lerp(spin[0], l / s, .5), -top, top), clamp(lerp(spin[1], a / s, .5), -top, top)];
 });
-const up = e => { if (!ptrs.delete(e.pointerId)) return; pinch = null; invalidate(); if (e.type === 'pointerup' && moved < (e.pointerType === 'mouse' ? 5 : 12)) { spin = [0, 0]; click(e.offsetX, e.offsetY); } else if (reduced || e.timeStamp - lastMove > 60) spin = [0, 0]; };
+const up = e => { if (!ptrs.delete(e.pointerId)) return; pinch = null; { const p = [...ptrs.values()][0]; grab = p ? groundAt(p[0], p[1]) : null; } invalidate(); if (e.type === 'pointerup' && moved < (e.pointerType === 'mouse' ? 5 : 12)) { spin = [0, 0]; click(e.offsetX, e.offsetY); } else if (reduced || e.timeStamp - lastMove > 60) spin = [0, 0]; };
 canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
 canvas.addEventListener('wheel', e => {
   e.preventDefault(); fly = null; spin = [0, 0];
   const d = clamp(e.deltaY * (e.deltaMode ? 30 : 1), -160, 160) * (e.ctrlKey ? .01 : .0022); // ctrlKey = trackpad pinch
-  zt = { alt: clamp((zt?.alt ?? view.alt) * Math.exp(d), MINA, MAXA), x: e.offsetX, y: e.offsetY }; invalidate();
+  zt = { alt: clamp((zt?.alt ?? view.alt) * Math.exp(d), MINA, MAXA), x: e.offsetX, y: e.offsetY, g: zt?.g && Math.hypot(zt.x - e.offsetX, zt.y - e.offsetY) < 2 ? zt.g : groundAt(e.offsetX, e.offsetY) }; invalidate();
 }, { passive: false });
 canvas.addEventListener('keydown', e => {
   const s = clamp(view.alt * 9, .05, 12), k = { ArrowLeft: [0, -s], ArrowRight: [0, s], ArrowUp: [s, 0], ArrowDown: [-s, 0] }[e.key];
@@ -237,9 +247,9 @@ const zoom = f => { fly = null; const a = clamp((zt?.alt ?? view.alt) * f, MINA,
 $('zin').onclick = () => zoom(.5); $('zout').onclick = () => zoom(2);
 function moveCamera(dt) {
   if (fly) { fly.t = Math.min(1, fly.t + dt / fly.dur); const t = fly.t, e = t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2; view.lat = lerp(fly.a.lat, fly.lat, e); view.lon = wrap(fly.a.lon + fly.dlon * e); view.alt = Math.exp(lerp(Math.log(fly.a.alt), Math.log(fly.alt), e)) + fly.hop * Math.sin(Math.PI * e); if (t >= 1) fly = null; }
-  if (zt) { const left = Math.log(zt.alt / view.alt), done = Math.abs(left) < .003; zoomAt(done ? zt.alt : view.alt * Math.exp(left * (1 - Math.exp(-dt * 11))), zt.x, zt.y); if (done) zt = null; }
+  if (zt) { const left = Math.log(zt.alt / view.alt), done = Math.abs(left) < .003; view.alt = clamp(done ? zt.alt : view.alt * Math.exp(left * (1 - Math.exp(-dt * 11))), MINA, MAXA); if (zt.g && !aim(zt.g, zt.x, zt.y)) zt.g = null; if (done) zt = null; }
   if (!ptrs.size && (spin[0] || spin[1])) { view.lon = wrap(view.lon + spin[0] * dt); view.lat = clamp(view.lat + spin[1] * dt, -88, 88); const f = Math.exp(-dt * 5); spin = [spin[0] * f, spin[1] * f]; if (Math.hypot(...spin) < view.alt * .4) spin = [0, 0]; }
-  const want = sel ? (small() ? VH * .24 : 210) : 0; shift += (want - shift) * (reduced ? 1 : 1 - Math.exp(-dt * 7)); if (Math.abs(want - shift) < .5) shift = want;
+  const want = sel && aside ? (small() ? VH * .24 : 210) : 0; shift += (want - shift) * (reduced ? 1 : 1 - Math.exp(-dt * 7)); if (Math.abs(want - shift) < .5) shift = want;
   place(); return !!(fly || zt || spin[0] || spin[1] || shift !== want);
 }
 
@@ -402,7 +412,7 @@ const wg = new THREE.BufferGeometry(); let NA = NP, trail = 0; // NA = how many 
 wg.setAttribute('position', new THREE.BufferAttribute(pl, 3).setUsage(THREE.DynamicDrawUsage)); wg.setAttribute('a', new THREE.BufferAttribute(pw, 1).setUsage(THREE.DynamicDrawUsage));
 { const ix = new Uint16Array(NP * (TL - 1) * 2); let q = 0; for (let i = 0; i < NP; i++) for (let s = 0; s < TL - 1; s++) { ix[q++] = i * TL + s; ix[q++] = i * TL + s + 1; } wg.setIndex(new THREE.BufferAttribute(ix, 1)); }
 const windM = new THREE.LineSegments(wg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, vertexShader: 'attribute float a;varying float A;void main(){A=a;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float A;void main(){gl_FragColor=vec4(1.,1.,1.,A);}' }));
-windM.frustumCulled = false; windM.renderOrder = 58; scene.add(windM);
+windM.frustumCulled = false; windM.renderOrder = 58; scene.add(windM); lifted.push([windM, 1.0016]);
 const tv = new THREE.Vector3();
 function spawn(i) {
   const r = Math.min(Math.acos(1 / (1 + view.alt)), view.alt * .9) * Math.sqrt(Math.random()) * R2D, a = Math.random() * 6.283, c0 = view.lat * D2R, d = r * D2R;
@@ -496,7 +506,7 @@ async function loadAlerts() {
   renderNow();
 }
 const natural = () => [...events.eonet, ...extra(events.gdacs, events.eonet)];
-let evGroup = new THREE.Group(), evTime = { value: 0 }, shown = [], pulses = false; scene.add(evGroup);
+let evGroup = new THREE.Group(), evTime = { value: 0 }, shown = [], pulses = false; scene.add(evGroup); lifted.push([evGroup, 1.0022]);
 const evMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, depthTest: false, uniforms: { time: evTime, dpr: { value: Math.min(devicePixelRatio, 2) } },
   vertexShader: 'attribute float size;attribute float pulse;attribute vec3 color;uniform float dpr;varying vec3 c;varying float p;varying float s;void main(){c=color;p=pulse;s=size;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=size*(pulse>0.?3.:1.)*dpr;if(dot(position,cameraPosition)<1.)gl_Position=vec4(2.,2.,2.,1.);}',
@@ -540,7 +550,7 @@ async function satellite(v) {
   }
   baseU.satOn.value = 1; tileWant = true; if (layer !== 'none') $('layers').querySelector('[data-k=none]').click(); renderKinds(); invalidate(); toast(`Real picture from the NOAA-20 satellite, ${d}. The dark cap near the pole is polar night.`);
 }
-function eventAt(x, y) { let b = null, bd = 1e9; for (const e of shown) { const p = project(e.lat, e.lon, 1.0022); if (!p) continue; const d = Math.hypot(p[0] - x, p[1] - y); if (d < Math.max(10, e.size * .8) && d < bd) { b = e; bd = d; } } return b; }
+function eventAt(x, y) { let b = null, bd = 1e9; for (const e of shown) { const p = project(e.lat, e.lon, height(1.0022)); if (!p) continue; const d = Math.hypot(p[0] - x, p[1] - y); if (d < Math.max(10, e.size * .8) && d < bd) { b = e; bd = d; } } return b; }
 let hv = 0;
 function hover(e) { const n = performance.now(); if (n - hv < 50 || e.pointerType === 'touch') return; hv = n; const ev = eventAt(e.offsetX, e.offsetY), t = $('tip'); canvas.style.cursor = ev || labelAt(e.offsetX, e.offsetY) ? 'pointer' : 'crosshair'; t.hidden = !ev; if (ev) { t.textContent = `${ev.title}${ev.where ? ', ' + ev.where : ''}`; t.style.transform = `translate(${Math.min(e.offsetX + 14, innerWidth - 270)}px,${e.offsetY + 14}px)`; } }
 const labelAt = (x, y) => labs.find(l => l.vis && l.go && x > l.x - 8 && x < l.x + l.W2 - 6 && Math.abs(y - l.y) < 13);
@@ -574,11 +584,11 @@ function extremes() {
     for (const k in say) if (X[k]) wxRows.push({ L: X[k].L, name: say[k][1](X[k].v), col: say[k][0], sub: placeName(...X[k].L).title });
   }
   if (!offset && ok(kp) && kp >= 5) wxRows.unshift({ L: [66, view.lon], name: `Aurora storm: Kp ${kp.toFixed(1)}`, col: '#5cffa5', sub: 'Visible farther from the poles than usual' });
-  $('extremes').innerHTML = (wxRows.map((x, i) => row(i, x.col, x.name, x.sub)).join('') || `<p class="mute">${!grid ? 'Waiting for the global forecast. Clicking a place still works.' : 'The last global forecast has run out. Waiting for a new one.'}</p>`) + (gridLive() ? '<p class="tsn">Estimates from a coarse world grid, not station records.</p>' : '');
+  $('extremes').innerHTML = (wxRows.map((x, i) => row(i, x.col, x.name, x.sub)).join('') || `<p class="mute">${!grid ? 'Waiting for the global forecast. Clicking a place still works.' : 'The last global forecast has run out. Waiting for a new one.'}</p>`) + (gridLive() ? '<p class="tsn">Estimates from a coarse world grid, not station records.</p>' : wxRows.length ? '<p class="tsn">World extremes appear once the global forecast loads.</p>' : '');
 }
 $('extremes').onclick = e => { const b = e.target.closest('button'), x = b && wxRows[b.dataset.i]; if (x) { $('side').classList.remove('show'); openPoint(...x.L, { fly: .7 }); } };
 // a column on the right when there is room, otherwise part of the menu
-function placeNow() { const n = $('now'), wide = innerWidth >= 1180, home = wide ? document.body : $('more'); if (n.parentNode !== home) wide ? home.append(n) : $('savedbox').after(n); n.classList.toggle('col', wide); }
+function placeNow() { const n = $('now'), wide = innerWidth >= 1180, home = wide ? document.body : $('more'); if (n.parentNode !== home) wide ? home.append(n) : $('savedbox').after(n); n.classList.toggle('col', wide); const mode = wide || small(); if (n.mode !== mode) { n.mode = mode; for (const d of n.querySelectorAll('details')) d.open = store.get('open.' + d.id, mode); } } // folded by default where it would fill the left panel
 
 /* ───────── city labels with live temperatures ───────── */
 let lastLab = 0, labs = []; const tempC = new Map(); let tBusy = false, tHold = 0;
@@ -629,13 +639,14 @@ async function loadSaved() {
 /* ───────── one place, everything ───────── */
 let sel = null, data = null, reqN = 0, leave = null, again = 0; const seen = new Map(); // recently opened places
 async function openPoint(lat, lon, o = {}) {
-  const at = project(lat, lon), y = at && at[1] - (sel ? 0 : VH * .24), hid = !at || (small() ? y > VH * .42 || y < 120 : at[0] - (sel ? 0 : 210) > VW - 460);
+  // the map stays put unless the panel would cover the place
+  const at = project(lat, lon), hid = !at || (small() ? at[1] > VH * .42 || at[1] < 120 : at[0] > VW - 460);
   lon = wrap(lon); if (!o.title && !o.event) { const k = saved.find(x => pkey(x) === pkey({ lat, lon })); if (k) o = { ...o, title: k.title, sub: k.sub }; }
   const n = ++reqN, nm = o.title ? { title: o.title, sub: o.sub || '' } : placeName(lat, lon);
   sel = { lat, lon, ...nm, event: o.event, auto: !o.title }; data = seen.get(pkeyx(sel)) || null; if (data && Date.now() - data.at > 10 * 6e4) data = null;
   document.body.classList.add('open'); $('panel').hidden = false; $('panel').scrollTop = 0; $('side').classList.remove('show'); $('tip').hidden = true;
-  try { history.replaceState(null, '', `#${lat.toFixed(3)},${lon.toFixed(3)}`); } catch { }
-  if (o.fly || hid) flyTo(lat, lon, o.fly); relabel(); renderPanel(); if (!data) await loadPoint(n);
+  try { history.replaceState(null, '', `#${lat.toFixed(4)},${lon.toFixed(4)}`); } catch { }
+  if (o.fly || hid) { aside = true; flyTo(lat, lon, o.fly); } relabel(); renderPanel(); if (!data) await loadPoint(n);
 }
 const pkeyx = s => `${s.lat.toFixed(3)},${s.lon.toFixed(3)}`;
 const norm = d => ({ src: 'Open-Meteo', off: d.utc_offset_seconds, tz: d.timezone_abbreviation, elev: d.elevation, cur: d.current, h: d.hourly, d: d.daily, at: Date.now() });
@@ -802,7 +813,7 @@ function week(D, di) {
 }
 $('panel').addEventListener('scroll', () => $('panel').classList.toggle('scrolled', $('panel').scrollTop > 36), { passive: true });
 $('save').onclick = () => { if (sel) { toggleSaved(sel); renderPanel(); toast(isSaved(sel) ? `${sel.title} saved` : `${sel.title} removed`); } };
-$('close').onclick = () => { sel = null; reqN++; leave?.abort(); chartBox = null; document.body.classList.remove('open'); $('panel').hidden = true; relabel(); try { history.replaceState(null, '', location.pathname + location.search); } catch { } canvas.focus(); };
+$('close').onclick = () => { sel = null; aside = false; reqN++; leave?.abort(); chartBox = null; document.body.classList.remove('open'); $('panel').hidden = true; relabel(); try { history.replaceState(null, '', location.pathname + location.search); } catch { } canvas.focus(); };
 addEventListener('keydown', e => { if (e.key === 'Escape' && sel && e.target !== $('q')) $('close').click(); });
 
 /* ───────── search ───────── */
@@ -841,7 +852,7 @@ function unitBtn() { $('units').textContent = imperial ? '°F, mph' : '°C, km/h
 $('units').onclick = () => { setImperial(!imperial); store.set('imperial', imperial); unitBtn(); renderLegend(); renderPanel(); extremes(); renderSaved(); relabel(); };
 $('menu').onclick = () => $('side').classList.toggle('show');
 function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 4500); }
-for (const d of document.querySelectorAll('#more details[id], #now details')) { d.open = store.get('open.' + d.id, d.closest('#now') ? true : false); d.ontoggle = () => store.set('open.' + d.id, d.open); }
+for (const d of document.querySelectorAll('#more details[id], #now details')) { d.open = store.get('open.' + d.id, false); d.querySelector('summary').addEventListener('click', () => store.set('open.' + d.id, !d.open)); }
 
 /* ───────── drawing loop ───────── */
 // Steps taken one at a time if frames arrive too slowly: [pixel ratio cap, share of wind particles]
@@ -903,4 +914,4 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
   setInterval(tick, 5000);
   await cities; if (sel) { if (sel.auto) { Object.assign(sel, placeName(sel.lat, sel.lon)); renderPanel(); } } else if (m && Math.abs(m[1]) <= 90) openPoint(+m[1], +m[2], { fly: .25 });
 })();
-window.__wn = { view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
+window.__wn = { aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };

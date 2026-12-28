@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then thirteen end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then fourteen end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -89,6 +89,8 @@ There is no dev server, watch mode, linter or type checker.
 - The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
 
 **Borders:** Natural Earth 50m. `src/borders.js` swaps in accurate OpenStreetMap stretches for the Israel–West Bank line (all of Jerusalem inside Israel, as the owner asked) and the Jordan River; made by `tools/make-borders.cjs`.
+
+**Staying on the spot (v0.5.1):** `aim()` turns the globe until a ground point is exactly under a screen point; wheel, drag and pinch all use it. Overlays are built slightly above the ground to avoid flicker, and `setLift()` shrinks that gap as the camera comes down; without it, borders and markers slide sideways up close. New overlays must be added to `lifted`. Clicking a place moves the map only when the panel would cover it (`aside`).
 
 **Input rules (v0.3):** city labels don't take the pointer; `click()` asks `labelAt()` which one was hit, so scrolling and dragging work over them. Taps allow 12 px of movement (mouse 5). On the chart, a finger changes the time only when it moves sideways or taps. A place that would open under the panel is moved into view.
 
