@@ -1,5 +1,5 @@
 """End-to-end checks against mocked feeds. Scenarios are independent; with no arguments they all run in parallel."""
-import subprocess, sys, tempfile, time
+import functools, http.server, subprocess, sys, tempfile, threading, time
 import mock
 from playwright.sync_api import sync_playwright, expect
 
@@ -131,7 +131,19 @@ def anchor(b, errs):  # the marker is where you clicked, and stays under the mou
         pg.mouse.down(); pg.mouse.move(x + 60, y - 50, steps=6); pg.wait_for_timeout(300); d = off(x + 60, y - 50); pg.mouse.up(); assert d < 1.5, f'marker {d:.1f}px from the pointer while dragging'; pg.click('#close'); pg.wait_for_timeout(500)
     bad = pg.evaluate('''()=>{let bad=[],n=0;for(let i=0;i<400;i++){Object.assign(__wn.view,{lat:(Math.random()-.5)*150,lon:Math.random()*360-180,alt:.01*250**Math.random()});__wn.place();const x=300+Math.random()*760,y=60+Math.random()*560,a=__wn.groundAt(x,y);if(!a)continue;n++;__wn.view.alt*=.6;const ok=__wn.aim(a,x,y),q=__wn.groundAt(x,y);if(ok&&q.distanceTo(a)>__wn.view.alt*.003||!isFinite(__wn.view.lat+__wn.view.lon))bad.push([i,ok])}return [n,bad.length]}'''); assert bad[0] > 150 and bad[1] == 0, bad
 
-ALL = dict(anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+def peaks(b, errs):  # mountains appear when zooming in, open with the summit's own forecast, and can be searched or switched off
+    urls = []; pg = open_page(b, errs, LOW); pg.on('request', lambda r: urls.append(r.url)); pg.wait_for_function("document.querySelectorAll('.lab.city').length>3"); eq(pg.evaluate('!!__wn.peaks'), False, 'peaks loaded before zooming in')
+    pg.evaluate("__wn.flyTo(45.9,7.2,.05)"); pg.wait_for_function("[...document.querySelectorAll('.lab.peak')].some(e=>e.textContent.includes('Mont Blanc'))"); pg.wait_for_timeout(2500); n = pg.locator('.lab.peak').count(); assert 5 < n <= 16, n; assert pg.locator('.lab.city').count() >= 6, 'cities are still there'; shot(pg, 'peaks.png')
+    pg.locator('.lab.peak span', has_text='Mont Blanc').click(force=True); expect(pg.locator('#body h1')).to_contain_text('Mont Blanc'); expect(pg.locator('.where')).to_contain_text('Mountain peak'); pg.wait_for_function('__wn.data?.checked'); expect(pg.locator('#body')).to_contain_text('summit')
+    assert any('elevation=48' in u and 'models=' in u for u in urls) and any('altitude=48' in u for u in urls), 'forecast is asked for at the summit height'; pg.click('#close')
+    pg.click('#q'); pg.keyboard.type('matterhorn'); expect(pg.locator('#results')).to_contain_text('Mountain peak'); pg.keyboard.press('Escape')
+    pg.click('#d1 summary'); pg.click('#kinds label:has([data-k=peaks])'); expect(pg.locator('.lab.peak')).to_have_count(0); eq(pg.evaluate('__wn.peakCount()'), 0, 'peaks drawn when off')
+    # the website build keeps the peaks in their own file
+    h = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(type('Q', (http.server.SimpleHTTPRequestHandler,), dict(log_message=lambda *a: None)), directory=str(mock.ROOT / '_site'))); threading.Thread(target=h.serve_forever, daemon=True).start(); base = f'http://127.0.0.1:{h.server_port}/'
+    p2 = b.new_page(); got = []; p2.on('request', lambda r: got.append(r.url)); p2.route(lambda u: u.startswith('http') and not u.startswith(base), mock.handle); p2.add_init_script(LOW); p2.goto(base); p2.wait_for_selector('body.ready'); p2.wait_for_timeout(1500); eq([u for u in got if 'peaks' in u], [], 'peaks file fetched too early')
+    p2.evaluate("__wn.flyTo(45.9,7.2,.05)"); p2.wait_for_selector('.lab.peak', state='attached', timeout=30000); eq(len([u for u in got if 'peaks.bin' in u]), 1, 'peaks file requests')
+
+ALL = dict(peaks=peaks, anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()

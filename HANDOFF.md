@@ -21,7 +21,7 @@ Checked 2026-12-26 and 27 by running the built file in Chromium from a `file://`
 
 - Vanilla JS, Three.js, custom GLSL. No framework, backend, database or auth.
 - Tested with Node 22.24.0, Python 3.13, Playwright 1.63.0 (Python) and Pillow 13. npm versions are pinned in `package.json`.
-- Output is one self-contained ~7 MB `weathernerd.html`. At runtime it needs only the feeds above, plus Google Fonts (falls back to system fonts).
+- Output is one self-contained ~13 MB `weathernerd.html`. At runtime it needs only the feeds above, plus Google Fonts (falls back to system fonts).
 
 ```bash
 npm install
@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then fourteen end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then fifteen end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -89,6 +89,10 @@ There is no dev server, watch mode, linter or type checker.
 - The grid loads in 8 batches, saves after each, retries only what is missing, and stays under 390 calls a minute.
 
 **Borders:** Natural Earth 50m. `src/borders.js` swaps in accurate OpenStreetMap stretches for the Israel–West Bank line (all of Jerusalem inside Israel, as the owner asked) and the Jordan River; made by `tools/make-borders.cjs`.
+
+**Mountain peaks (v0.6):** `assets/peaks.gz` holds 250,000 named peaks from Overture Maps (OpenStreetMap), one `name|lat*1000|lon*1000|height m|isolation km*10` per line, sorted by isolation (distance to the nearest higher peak; Wikidata-listed peaks get 1.4x). The first N lines are thus the ones that matter at a given zoom: `peakCount()` finds N, one draw call shows them, `layoutLabels()` names up to 16. Heights were checked against terrain tiles. Built by `tools/make-peaks.py`. The list is unpacked the first time someone zooms in. A peak's forecast is requested for the summit's height.
+
+**Two builds:** `weathernerd.html` is the single file with everything inside. `_site/` is the website, where the peaks are a separate `peaks.bin`.
 
 **Staying on the spot (v0.5.1):** `aim()` turns the globe until a ground point is exactly under a screen point; wheel, drag and pinch all use it. Overlays are built slightly above the ground to avoid flicker, and `setLift()` shrinks that gap as the camera comes down; without it, borders and markers slide sideways up close. New overlays must be added to `lifted`. Clicking a place moves the map only when the panel would cover it (`aside`).
 

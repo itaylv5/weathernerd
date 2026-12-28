@@ -475,7 +475,7 @@ const recent = (m, hours) => !!m.ready && Date.now() - m.at < hours * 36e5;
 
 /* ───────── natural events ───────── */
 const KIND = { quake: ['Earthquakes, 24 h', '#ff6fae'], storm: ['Tropical and severe storms', '#ffffff'], volcano: ['Volcanoes', '#ff4b33'], fire: ['Wildfires', '#ffa53d'], other: ['Floods, ice, dust and more', '#7ddcff'] };
-const on = Object.assign({ quake: true, storm: true, volcano: false, fire: false, other: false, aurora: true }, store.get('on', {}));
+const on = Object.assign({ quake: true, storm: true, volcano: false, fire: false, other: false, aurora: true, peaks: true }, store.get('on', {}));
 let events = { quake: [], eonet: [], gdacs: [], alerts: null }; // alerts stays null until they have really been checked
 async function loadQuakes() {
   try {
@@ -530,11 +530,12 @@ function renderKinds() {
     + `<label><input type="checkbox" data-k="radar" ${radarOn ? 'checked' : ''}><i style="background:#3aa7ff"></i>Rain radar<b>${radarWanted() && radarT ? new Date(radarT * 1e3).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</b></label>`
     + `<label><input type="checkbox" data-k="wind" ${windOn ? 'checked' : ''}><i style="background:#dff"></i>Moving wind<b></b></label>`
     + `<label><input type="checkbox" data-k="sat" ${baseU.satOn.value ? 'checked' : ''}><i style="background:#c9a36a"></i>Yesterday from orbit<b></b></label>`
+    + `<label><input type="checkbox" data-k="peaks" ${on.peaks ? 'checked' : ''}><i style="background:#e4eef6"></i>Mountain peaks<b>${view.alt > PEAK_ALT ? 'zoom in' : ''}</b></label>`
     + `<label class="sw"><input type="checkbox" data-k="low" ${low ? 'checked' : ''}><i style="background:#ffd34d"></i>Low power<b>${low ? 'on' : 'off'}</b></label>`;
 }
 $('kinds').onchange = e => {
   const k = e.target.dataset.k, v = e.target.checked;
-  if (k === 'low') setLow(v); else if (k === 'radar') { store.set('radar', radarOn = v); if (v && layer !== 'rain') $('layers').querySelector('[data-k=rain]').click(); else { loadRadar(); syncRadar(); } } else if (k === 'wind') { store.set('windOn', windOn = v); if (v && low) toast('Moving wind is paused while Low power is on'); } else if (k === 'sat') satellite(v); else { on[k] = v; store.set('on', on); if (k !== 'aurora') drawEvents(); }
+  if (k === 'low') setLow(v); else if (k === 'radar') { store.set('radar', radarOn = v); if (v && layer !== 'rain') $('layers').querySelector('[data-k=rain]').click(); else { loadRadar(); syncRadar(); } } else if (k === 'wind') { store.set('windOn', windOn = v); if (v && low) toast('Moving wind is paused while Low power is on'); } else if (k === 'sat') satellite(v); else { on[k] = v; store.set('on', on); if (k === 'peaks') relabel(); else if (k !== 'aurora') drawEvents(); }
   invalidate();
 };
 function setLow(v) { store.set('low', low = v); resize(); drawEvents(); relabel(); tileWant = true; loadBase('texday', baseU.day); loadBase('texnight', baseU.night); toast(v ? 'Low power: no moving wind, fewer redraws, lighter images' : 'Full quality'); }
@@ -552,9 +553,12 @@ async function satellite(v) {
 }
 function eventAt(x, y) { let b = null, bd = 1e9; for (const e of shown) { const p = project(e.lat, e.lon, height(1.0022)); if (!p) continue; const d = Math.hypot(p[0] - x, p[1] - y); if (d < Math.max(10, e.size * .8) && d < bd) { b = e; bd = d; } } return b; }
 let hv = 0;
-function hover(e) { const n = performance.now(); if (n - hv < 50 || e.pointerType === 'touch') return; hv = n; const ev = eventAt(e.offsetX, e.offsetY), t = $('tip'); canvas.style.cursor = ev || labelAt(e.offsetX, e.offsetY) ? 'pointer' : 'crosshair'; t.hidden = !ev; if (ev) { t.textContent = `${ev.title}${ev.where ? ', ' + ev.where : ''}`; t.style.transform = `translate(${Math.min(e.offsetX + 14, innerWidth - 270)}px,${e.offsetY + 14}px)`; } }
+function hover(e) {
+  const n = performance.now(); if (n - hv < 50 || e.pointerType === 'touch') return; hv = n; const x = e.offsetX, y = e.offsetY, ev = eventAt(x, y), lab = labelAt(x, y), k = ev || lab ? -1 : peakAt(x, y), t = $('tip');
+  canvas.style.cursor = ev || lab || k >= 0 ? 'pointer' : 'crosshair'; t.hidden = !ev && k < 0; if (!t.hidden) { t.textContent = ev ? `${ev.title}${ev.where ? ', ' + ev.where : ''}` : `${PK.name[k]}, ${Hg(PK.ele[k])}`; t.style.transform = `translate(${Math.min(x + 14, innerWidth - 270)}px,${y + 14}px)`; }
+}
 const labelAt = (x, y) => labs.find(l => l.vis && l.go && x > l.x - 8 && x < l.x + l.W2 - 6 && Math.abs(y - l.y) < 13);
-function click(x, y) { const l = labelAt(x, y); if (l) return l.go(); const ev = eventAt(x, y); if (ev) return openPoint(ev.lat, ev.lon, { event: ev }); const p = pick(x, y); if (p) openPoint(p[0], p[1]); }
+function click(x, y) { const l = labelAt(x, y); if (l) return l.go(); const ev = eventAt(x, y); if (ev) return openPoint(ev.lat, ev.lon, { event: ev }); const k = peakAt(x, y); if (k >= 0) return openPeak(k); const p = pick(x, y); if (p) openPoint(p[0], p[1]); }
 
 /* ───────── the column: natural events and interesting weather ───────── */
 let nowRows = [], wxRows = [];
@@ -590,6 +594,39 @@ $('extremes').onclick = e => { const b = e.target.closest('button'), x = b && wx
 // a column on the right when there is room, otherwise part of the menu
 function placeNow() { const n = $('now'), wide = innerWidth >= 1180, home = wide ? document.body : $('more'); if (n.parentNode !== home) wide ? home.append(n) : $('savedbox').after(n); n.classList.toggle('col', wide); const mode = wide || small(); if (n.mode !== mode) { n.mode = mode; for (const d of n.querySelectorAll('details')) d.open = store.get('open.' + d.id, mode); } } // folded by default where it would fill the left panel
 
+/* ───────── mountain peaks ───────── */
+// Sorted by isolation: the distance to the nearest higher ground. The first N are therefore always the ones that matter
+// most at a given zoom, so the graphics card is only ever handed those. Unpacked the first time you zoom in.
+let PK = null, pkLoading = false; const PEAK_ALT = .75;
+async function loadPeaks() {
+  if (PK || pkLoading) return; pkLoading = true;
+  // the website keeps this 4 MB list in its own file; the single-file version carries it inside the page
+  let blob; try { if ($('peaks')?.textContent.trim()) blob = await embedded('peaks', 'application/gzip'); else { const r = await fetch('peaks.bin'); if (!r.ok) throw 0; blob = await r.blob(); } } catch { setTimeout(() => { pkLoading = false; invalidate(); }, 30000); return; }
+  const rows = (await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text()).split('\n'), n = rows.length;
+  const o = { n, name: Array(n), key: Array(n), lat: new Float32Array(n), lon: new Float32Array(n), ele: new Uint16Array(n), iso: new Float32Array(n), v: new Float32Array(n * 3) }, v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const [name, la, lo, ele, iso] = rows[i].split('|'); o.name[i] = name; o.key[i] = plain(name); o.lat[i] = la / 1000; o.lon[i] = lo / 1000; o.ele[i] = +ele; o.iso[i] = iso / 10; pos(o.lat[i], o.lon[i], 1.0014, v).toArray(o.v, i * 3);
+    if (i % 12000 === 11999) await sleep(0);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(o.v, 3)); g.setAttribute('iso', new THREE.BufferAttribute(o.iso, 1));
+  o.mesh = new THREE.Points(g, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: false, uniforms: { cut: { value: 1 }, dpr: evMat.uniforms.dpr },
+    vertexShader: 'attribute float iso;uniform float cut,dpr;varying float s;void main(){s=(12.+5.*clamp(log2(iso/cut)/4.,0.,1.))*max(dpr,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=s;if(dot(position,cameraPosition)<1.)gl_Position=vec4(2.,2.,2.,1.);}',
+    fragmentShader: 'varying float s;void main(){vec2 p=gl_PointCoord;float d=p.y-.08-abs(p.x-.5)*1.7;float e=1.2/s;float a=smoothstep(0.,e,d)*smoothstep(0.,e,.94-p.y);if(a<.02)discard;float in_=smoothstep(.1,.1+e,d-.0)*smoothstep(0.,e,.84-p.y);gl_FragColor=vec4(mix(vec3(.02,.12,.16),mix(vec3(.78,.88,.95),vec3(1.),step(p.y,.5)),in_),a);}'
+  })); o.mesh.frustumCulled = false; o.mesh.renderOrder = 60; scene.add(o.mesh); lifted.push([o.mesh, 1.0014]); PK = o; relabel();
+}
+// how many peaks matter at this zoom: those that stand alone for at least ~42 pixels
+function peakCount() {
+  if (!PK || !on.peaks || view.alt > PEAK_ALT) return 0; const cut = Math.max(.6, 2 * view.alt * Math.tan(20 * D2R) / VH * 6371 * (low ? 60 : 42)); PK.mesh.material.uniforms.cut.value = cut;
+  let a = 0, b = PK.n; while (a < b) { const m = a + b >> 1; PK.iso[m] >= cut ? a = m + 1 : b = m; } return a;
+}
+function drawPeaks() { if (on.peaks && view.alt < PEAK_ALT && !PK) loadPeaks(); if (!PK) return; const n = peakCount(); PK.mesh.visible = n > 0; PK.mesh.geometry.setDrawRange(0, n); }
+const openPeak = (i, o = {}) => { const c = placeName(PK.lat[i], PK.lon[i]).sub; openPoint(PK.lat[i], PK.lon[i], { title: PK.name[i], sub: 'Mountain peak' + (c && c !== 'Remote location' ? ', ' + c : ''), elev: PK.ele[i], ...o }); };
+function peakAt(x, y) {
+  const n = peakCount(), g = n && groundAt(x, y); if (!g) return -1; const lim = Math.cos(Math.min(1, view.alt * .1)); let b = -1, bd = 10; const v = PK.v;
+  for (let i = 0; i < n; i++) { if ((v[i * 3] * g.x + v[i * 3 + 1] * g.y + v[i * 3 + 2] * g.z) / 1.0014 < lim) continue; const p = project(PK.lat[i], PK.lon[i]), d = p ? Math.hypot(p[0] - x, p[1] - y) : 99; if (d < bd) { bd = d; b = i; } } return b;
+}
+
 /* ───────── city labels with live temperatures ───────── */
 let lastLab = 0, labs = []; const tempC = new Map(); let tBusy = false, tHold = 0;
 const fresh = (x, m = 90) => x && Date.now() - x.at < m * 6e4 ? x : null;
@@ -598,16 +635,20 @@ function updateLabels(now, movedView) {
   if (movedView || doit) for (const l of labs) { const p = project(l.lat, l.lon), s = l.el.style, vis = !!p; if (l.vis !== vis) { l.vis = vis; s.visibility = vis ? '' : 'hidden'; } if (p) { l.x = p[0]; l.y = p[1]; } if (p) s.transform = `translate3d(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px,0)`; }
   return labelsDirty;
 }
+let boxAt = 0, boxSel = null, boxW = 0, boxMem = []; // measuring the panels forces a page layout, so not on every pass
+function panels() { const n = performance.now(); if (n - boxAt > 900 || boxSel !== sel || boxW !== VW) { boxAt = n; boxSel = sel; boxW = VW; boxMem = ['side', 'dock', 'panel', 'now', 'zoomb'].map(k => { const b = $(k).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }); } return [...boxMem]; }
 function layoutLabels() {
-  const w = VW, h = VH, max = small() ? 12 : view.alt > 1.2 ? 20 : 30, boxes = ['side', 'dock', 'panel', 'now'].map(k => { const b = $(k).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }), out = [];
-  const add = (l, W2) => { l.W2 = W2; const p = project(l.lat, l.lon); if (!p || p[0] < 8 || p[1] < 8 || p[0] > w - 20 || p[1] > h - 20) return false; const b = [p[0] - 8, p[1] - 14, p[0] + W2, p[1] + 14]; for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) return false; boxes.push(b); out.push(l); return true; };
+  const w = VW, h = VH, max = small() ? 12 : view.alt > 1.2 ? 20 : 30, boxes = panels(), out = [];
+  const add = (l, W2, p = project(l.lat, l.lon)) => { l.W2 = W2; if (!p || p[0] < 8 || p[1] < 8 || p[0] > w - 20 || p[1] > h - 20) return false; const b = [p[0] - 8, p[1] - 14, p[0] + W2, p[1] + 14]; for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) return false; boxes.push(b); out.push(l); return true; };
   if (sel) out.push({ lat: sel.lat, lon: sel.lon, W2: 12, id: 'sel', cls: 'sel', html: '<i></i>' }); // always shown, whatever it touches
   for (const e of shown) if (e.kind === 'storm' || (e.kind === 'volcano' && view.alt < 1.2)) add({ lat: e.lat, lon: e.lon, id: 'e' + e.title + e.lat, cls: 'ev', ev: e, html: `<span>${esc(e.title)}</span>` }, 20 + e.title.length * 7);
   const c = cam.position.clone().normalize(), R = Math.min(Math.acos(1 / (1 + view.alt)) * .93, view.alt * 1.3 * Math.max(1, cam.aspect)), lim = Math.cos(R); let n = 0; const lim2 = view.alt > 1.2 ? 700 : view.alt > .3 ? 9000 : C.n;
   // label temperatures are for now, so they are left off when the slider is on another hour or they have gone stale
-  for (let i = 0; i < lim2 && i < C.n && n < max; i++) { if (C.v[i * 3] * c.x + C.v[i * 3 + 1] * c.y + C.v[i * 3 + 2] * c.z < lim) continue; const t = offset ? null : fresh(tempC.get(i)), wide = 62 + C.name[i].length * 7; const at = project(C.lat[i], C.lon[i]); if (!at || at[0] + wide - 14 > w) continue; if (add({ lat: C.lat[i], lon: C.lon[i], id: 'c' + i, i, cls: 'city', html: `<i></i><span>${esc(C.name[i])}${t ? ` <b>${T(t.v, false)}</b>` : ''}</span>` }, wide)) n++; }
+  let at0 = 0, tries = 0; const cities = max => { for (let i = at0; i < lim2 && i < C.n && n < max; i++) { at0 = i + 1; if (C.v[i * 3] * c.x + C.v[i * 3 + 1] * c.y + C.v[i * 3 + 2] * c.z < lim) continue; const t = offset ? null : fresh(tempC.get(i)), wide = 62 + C.name[i].length * 7; const at = project(C.lat[i], C.lon[i]); if (!at || at[0] + wide - 14 > w || at[1] < 8 || at[1] > h - 20 || at[0] < 8) continue; if (++tries > 260) break; if (add({ lat: C.lat[i], lon: C.lon[i], id: 'c' + i, i, cls: 'city', html: `<i></i><span>${esc(C.name[i])}${t ? ` <b>${T(t.v, false)}</b>` : ''}</span>` }, wide, at)) n++; } };
+  const np = peakCount(); cities(np ? max * .4 : max); tries = 0;
+  if (np) { let k = 0; const v = PK.v, m = small() ? 7 : 16; for (let i = 0; i < np && k < m; i++) { if ((v[i * 3] * c.x + v[i * 3 + 1] * c.y + v[i * 3 + 2] * c.z) / 1.0014 < lim) continue; const wide = 82 + PK.name[i].length * 7, at = project(PK.lat[i], PK.lon[i]); if (!at || at[0] + wide - 14 > w || at[1] < 8 || at[1] > h - 20 || at[0] < 8) continue; if (++tries > 260) break; if (add({ lat: PK.lat[i], lon: PK.lon[i], id: 'p' + i, peak: i, cls: 'peak', html: `<span>${esc(PK.name[i])} <small>${Hg(PK.ele[i])}</small></span>` }, wide, at)) k++; } tries = 0; cities(max * .8); }
   const old = new Map(labs.map(l => [l.id, l]));
-  labs = out.map(l => { const o = old.get(l.id); if (o) { old.delete(l.id); l.el = o.el; if (o.html !== l.html) l.el.innerHTML = l.html; } else { l.el = document.createElement('div'); l.el.className = 'lab ' + l.cls; l.el.innerHTML = l.html; $('labels').append(l.el); } l.go = l.ev ? () => openPoint(l.lat, l.lon, { event: l.ev }) : l.i !== undefined ? () => openPoint(l.lat, l.lon, { title: C.name[l.i], sub: country(C.cc[l.i]) }) : null; return l; });
+  labs = out.map(l => { const o = old.get(l.id); if (o) { old.delete(l.id); l.el = o.el; if (o.html !== l.html) l.el.innerHTML = l.html; } else { l.el = document.createElement('div'); l.el.className = 'lab ' + l.cls; l.el.innerHTML = l.html; $('labels').append(l.el); } l.go = l.peak !== undefined ? () => openPeak(l.peak) : l.ev ? () => openPoint(l.lat, l.lon, { event: l.ev }) : l.i !== undefined ? () => openPoint(l.lat, l.lon, { title: C.name[l.i], sub: country(C.cc[l.i]) }) : null; return l; });
   for (const l of labs) l.vis = undefined;
   for (const o of old.values()) o.el.remove();
   clearTimeout(layoutLabels.t); layoutLabels.t = setTimeout(cityTemps, 900);
@@ -623,14 +664,14 @@ async function cityTemps() {
 /* ───────── saved places ───────── */
 let saved = store.get('saved', []); const savedT = new Map(); const pkey = s => `${s.lat.toFixed(2)},${s.lon.toFixed(2)}`;
 const isSaved = s => saved.some(x => pkey(x) === pkey(s));
-function toggleSaved(s) { saved = isSaved(s) ? saved.filter(x => pkey(x) !== pkey(s)) : [...saved, { title: s.title, sub: s.sub, lat: s.lat, lon: s.lon }].slice(-20); const at = Date.now(); store.set('saved', saved); store.set('savedAt', at); putGrid('saved', { at, list: saved }); renderSaved(); loadSaved(); }
+function toggleSaved(s) { saved = isSaved(s) ? saved.filter(x => pkey(x) !== pkey(s)) : [...saved, { title: s.title, sub: s.sub, lat: s.lat, lon: s.lon, elev: s.elev }].slice(-20); const at = Date.now(); store.set('saved', saved); store.set('savedAt', at); putGrid('saved', { at, list: saved }); renderSaved(); loadSaved(); }
 // localStorage reaches the disk with a delay, so a quick reload could lose a new place; the database copy is immediate
 async function restoreSaved() { const c = await readGrid('saved'); if (c && c.at > store.get('savedAt', 0)) { saved = c.list; store.set('saved', saved); store.set('savedAt', c.at); renderSaved(); if (sel) renderPanel(); } }
 function renderSaved() {
   $('savedbox').hidden = !saved.length;
   $('saved').innerHTML = saved.map((s, i) => { const t = fresh(savedT.get(pkey(s))); return `<button data-i="${i}">${t ? icon(t.code, t.day, 24) : '<svg width="24" height="24"></svg>'}<span>${esc(s.title)}</span><b>${t ? T(t.v, false) : ''}</b></button>`; }).join('');
 }
-$('saved').onclick = e => { const b = e.target.closest('button'), s = b && saved[b.dataset.i]; if (s) openPoint(s.lat, s.lon, { title: s.title, sub: s.sub, fly: .25 }); };
+$('saved').onclick = e => { const b = e.target.closest('button'), s = b && saved[b.dataset.i]; if (s) openPoint(s.lat, s.lon, { title: s.title, sub: s.sub, elev: s.elev, fly: .25 }); };
 async function loadSaved() {
   const want = saved.filter(s => !fresh(savedT.get(pkey(s)), 30)); if (!want.length || budget.today() > 9000) return;
   try { const r = await getJSON(FC + `latitude=${want.map(s => s.lat.toFixed(4))}&longitude=${want.map(s => s.lon.toFixed(4))}&current=temperature_2m,weather_code,is_day`), L = Array.isArray(r) ? r : [r]; budget.spend(want.length); L.forEach((d, q) => savedT.set(pkey(want[q]), { v: d.current.temperature_2m, code: d.current.weather_code, day: d.current.is_day, at: Date.now() })); renderSaved(); } catch { }
@@ -641,9 +682,9 @@ let sel = null, data = null, reqN = 0, leave = null, again = 0; const seen = new
 async function openPoint(lat, lon, o = {}) {
   // the map stays put unless the panel would cover the place
   const at = project(lat, lon), hid = !at || (small() ? at[1] > VH * .42 || at[1] < 120 : at[0] > VW - 460);
-  lon = wrap(lon); if (!o.title && !o.event) { const k = saved.find(x => pkey(x) === pkey({ lat, lon })); if (k) o = { ...o, title: k.title, sub: k.sub }; }
+  lon = wrap(lon); if (!o.title && !o.event) { const k = saved.find(x => pkey(x) === pkey({ lat, lon })); if (k) o = { ...o, title: k.title, sub: k.sub, elev: k.elev }; }
   const n = ++reqN, nm = o.title ? { title: o.title, sub: o.sub || '' } : placeName(lat, lon);
-  sel = { lat, lon, ...nm, event: o.event, auto: !o.title }; data = seen.get(pkeyx(sel)) || null; if (data && Date.now() - data.at > 10 * 6e4) data = null;
+  sel = { lat, lon, ...nm, event: o.event, auto: !o.title, elev: o.elev }; data = seen.get(pkeyx(sel)) || null; if (data && Date.now() - data.at > 10 * 6e4) data = null;
   document.body.classList.add('open'); $('panel').hidden = false; $('panel').scrollTop = 0; $('side').classList.remove('show'); $('tip').hidden = true;
   try { history.replaceState(null, '', `#${lat.toFixed(4)},${lon.toFixed(4)}`); } catch { }
   if (o.fly || hid) { aside = true; flyTo(lat, lon, o.fly); } relabel(); renderPanel(); if (!data) await loadPoint(n);
@@ -651,18 +692,18 @@ async function openPoint(lat, lon, o = {}) {
 const pkeyx = s => `${s.lat.toFixed(3)},${s.lon.toFixed(3)}`;
 const norm = d => ({ src: 'Open-Meteo', off: d.utc_offset_seconds, tz: d.timezone_abbreviation, elev: d.elevation, cur: d.current, h: d.hourly, d: d.daily, at: Date.now() });
 async function loadPoint(n = reqN) {
-  const s = sel; if (!s) return; leave?.abort(); const L = (leave = new AbortController()).signal, q = `latitude=${s.lat.toFixed(4)}&longitude=${s.lon.toFixed(4)}`, live = () => n === reqN;
+  const s = sel; if (!s) return; leave?.abort(); const L = (leave = new AbortController()).signal, q = `latitude=${s.lat.toFixed(4)}&longitude=${s.lon.toFixed(4)}`, live = () => n === reqN, up = ok(s.elev) ? `&elevation=${Math.round(s.elev)}` : '';
   const om = u => getJSON(u, 15000, L).catch(() => null);
-  const pOM = getJSON(FC + `${q}&current=${HV.slice(0, 13).filter(x => x !== 'precipitation_probability')},is_day&hourly=${HV}&daily=${DV}&forecast_days=10&past_days=1&timezone=auto&timeformat=unixtime&wind_speed_unit=ms`, 20000, L)
+  const pOM = getJSON(FC + `${q}${up}&current=${HV.slice(0, 13).filter(x => x !== 'precipitation_probability')},is_day&hourly=${HV}&daily=${DV}&forecast_days=10&past_days=1&timezone=auto&timeformat=unixtime&wind_speed_unit=ms`, 20000, L)
     .then(d => { budget.spend(5); feed('Open-Meteo places', 'ok'); return norm(d); }).catch(e => { if (!L.aborted) feed('Open-Meteo places', 'bad', e.status === 429 || /limit/i.test(e.message) ? 'free limit reached' : 'not reachable'); return null; });
   const extra = Promise.all([om(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}&timezone=auto&current=us_aqi,pm2_5,pm10,dust,ozone,nitrogen_dioxide`), om(`https://marine-api.open-meteo.com/v1/marine?${q}&current=wave_height,wave_period,wave_direction,sea_surface_temperature,ocean_current_velocity`)]);
   const old = data?.fail ? null : data;
   const show = (d, done) => { data = Object.assign({ air: old?.air, sea: old?.sea, sources: [] }, d, { checked: done }); if (done) { seen.set(pkeyx(s), data); if (seen.size > 40) seen.delete(seen.keys().next().value); say(); share(s, data); } renderPanel(); };
   // 1. Show the first good answer quickly. 2. Ask every other source. 3. Replace it with the blend of them all.
-  const pModels = models(q, L), gotB = Promise.withResolvers?.() ?? (() => { const o = {}; o.promise = new Promise(r => { o.resolve = r; }); return o; })();
+  const pModels = models(q + up, L), gotB = Promise.withResolvers?.() ?? (() => { const o = {}; o.promise = new Promise(r => { o.resolve = r; }); return o; })();
   const pStations = pOM.then(async d => { const e = d?.elev ?? (await gotB.promise)?.elev; return ok(e) ? stations(s, e, L) : null; }).catch(() => null);
   const a = await Promise.race([pOM, sleep(6000)]); if (!live()) return; if (a && !old) show(a);
-  const b = await getJSON(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${s.lat.toFixed(4)}&lon=${s.lon.toFixed(4)}${ok(a?.elev) ? '&altitude=' + Math.round(clamp(a.elev, -400, 8900)) : ''}`, 20000, L)
+  const b = await getJSON(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${s.lat.toFixed(4)}&lon=${s.lon.toFixed(4)}${ok(s.elev ?? a?.elev) ? '&altitude=' + Math.round(clamp(s.elev ?? a.elev, -400, 8900)) : ''}`, 20000, L)
     .then(async j => { const r = reshapeMet(j, s, Date.now(), a ? null : (await Promise.race([extra, sleep(3000)]))?.[0]); // the air quality reply knows the real time zone
       feed('MET Norway places', 'ok'); return r; }).catch(() => { if (!L.aborted) feed('MET Norway places', 'bad', 'not reachable'); return null; });
   gotB.resolve(b); if (!live()) return; if (!a && b && !old) show(b);
@@ -776,7 +817,7 @@ function renderPanel() {
   paint([head + evH + old, `<p class="when">${offset ? 'Forecast for' : 'Now,'} ${lt(now, D.off, { weekday: 'short', ...hm })} <span>${esc(D.tz)}</span></p>
   <div class="hero">${icon(x.weather_code, x.is_day, 76)}<div><strong>${T(x.temperature_2m)}</strong><span>${WMO[x.weather_code] || ''}</span><span class="mute">Feels like ${T(x.apparent_temperature)}</span></div></div>
   <div class="windrow"><svg viewBox="-50 -50 100 100" width="92" height="92" role="img" aria-label="${ok(W0) ? `Wind from ${compass(W0)}` : 'Wind direction unknown'}"><circle r="38" fill="none" stroke="#3b6d73" stroke-width="2"/>${[...Array(24)].map((_, k) => `<path d="M0-38V${k % 6 ? -34 : -30}" stroke="#7fa9a8" transform="rotate(${k * 15})"/>`).join('')}<text y="-41" text-anchor="middle">N</text>${ok(W0) ? `<g transform="rotate(${W0 + 180})"><path d="M0-27L9 16 0 9-9 16z" fill="#ff6fae"/></g>` : ''}</svg><div><b>${W(x.wind_speed_10m)}</b>${ok(W0) ? ` from the ${compass(W0)}` : ''}<br><span class="mute">${ok(x.wind_gusts_10m) ? `Gusts ${W(x.wind_gusts_10m)}. ` : ''}${beaufort(x.wind_speed_10m)}.</span></div></div>
-${D.near && !offset ? `<p class="obs"><b>${T(D.near.temp)}</b> measured at ${esc(nice(D.near.name))}, ${Dist(D.near.km)} away, ${ago(D.near.t * 1e3)}</p>` : ''}`, `${N.length ? `<ul class="notes">${N.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
+${ok(s.elev) ? '<p class="obs">Forecast for the summit’s height. Winds up there are often stronger than shown.</p>' : ''}${D.near && !offset ? `<p class="obs"><b>${T(D.near.temp)}</b> measured at ${esc(nice(D.near.name))}, ${Dist(D.near.km)} away, ${ago(D.near.t * 1e3)}</p>` : ''}`, `${N.length ? `<ul class="notes">${N.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
   `, second(D, now), `  <h2>Next 24 hours</h2>${chart(D)}`, `  <h2>Next ${days} day${days > 1 ? 's' : ''}</h2>${week(D, di)}
 `, fold('more', 'More details', () => `<dl>${st.join('')}</dl>`, 'more'), `<p class="mute src">Forecast: ${D.src}, loaded ${when(D.at)}. Model estimates for this point, not a station reading. ${D.sources.length > 1 ? 'Visibility, snow depth, UV and storm energy come from Open-Meteo alone.' : ''}</p>`]);
   moveCursor(); $('mini').textContent = `${s.title}  ${T(x.temperature_2m)}`;
@@ -820,16 +861,18 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && sel && e.target !==
 let sT, res = [], cur = -1, wantGo = false;
 const PRE = [['Oymyakon', 'Sakha, Russia', 63.4622, 142.7949], ['Verkhoyansk', 'Sakha, Russia', 67.5447, 133.385], ['Ust-Koksa', 'Altai Mountains, Russia', 50.27, 85.61], ['Severobaikalsk', 'Lake Baikal, Russia', 55.635, 109.327], ['La Rinconada', 'Andes, Peru', -14.633, -69.447], ['Everest Base Camp', 'Nepal', 28.007, 86.859], ['Vostok Station', 'Antarctica', -78.464, 106.837]];
 function showRes(L, msg) { res = L; cur = -1; const u = $('results'); u.hidden = !L.length && !msg; $('q').setAttribute('aria-expanded', !u.hidden); u.innerHTML = L.map((r, i) => `<li role="option" id="r${i}" data-i="${i}"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></li>`).join('') || `<li class="mute">${esc(msg)}</li>`; }
-function localFind(q) { q = plain(q); const o = []; for (let i = 0; i < C.n && o.length < 8; i++) if (C.key[i].startsWith(q)) o.push([C.name[i], country(C.cc[i]), C.lat[i], C.lon[i]]); return o; }
+function localFind(q) { q = plain(q); const o = []; for (let i = 0; i < C.n && o.length < 6; i++) if (C.key[i].startsWith(q)) o.push([C.name[i], country(C.cc[i]), C.lat[i], C.lon[i]]); return [...o, ...findPeaks(q, 3)]; }
+// "everest" also finds Mount Everest; the most isolated peaks come first
+function findPeaks(q, max) { q = plain(q); const o = []; if (PK && q.length > 2) for (let i = 0; i < PK.n && o.length < max; i++) if (PK.key[i].startsWith(q) || PK.key[i].includes(' ' + q)) o.push([PK.name[i], `Mountain peak, ${Hg(PK.ele[i])}`, PK.lat[i], PK.lon[i], PK.ele[i], i]); return o; }
 $('q').oninput = () => {
   clearTimeout(sT); wantGo = false; const q = $('q').value.trim(); if (!q) return showRes(PRE);
   const m = q.match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/); if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) return showRes([[coord(+m[1], +m[2]), 'Go to these coordinates', +m[1], +m[2]]]);
   showRes(localFind(q), 'Searching'); if (q.length < 2) return;
-  sT = setTimeout(async () => { try { const j = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=9`); if ($('q').value.trim() !== q) return; const L = (j.results || []).map(r => [r.name, [r.admin1, r.country].filter(Boolean).join(', ') + (r.population ? `, pop. ${r.population.toLocaleString()}` : ''), r.latitude, r.longitude]); showRes(L.length ? L : localFind(q), 'No place with that name. Try another spelling, or click the globe.'); if (wantGo && res.length) go(res[0]); wantGo = false; } catch { showRes(localFind(q), 'Search is offline. Click the globe instead.'); } }, 220);
+  sT = setTimeout(async () => { try { const j = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=9`); if ($('q').value.trim() !== q) return; const L = (j.results || []).map(r => [r.name, [r.admin1, r.country].filter(Boolean).join(', ') + (r.population ? `, pop. ${r.population.toLocaleString()}` : ''), r.latitude, r.longitude]); { L.splice(6); L.push(...findPeaks(q, 3)); } showRes(L.length ? L : localFind(q), 'No place with that name. Try another spelling, or click the globe.'); if (wantGo && res.length) go(res[0]); wantGo = false; } catch { showRes(localFind(q), 'Search is offline. Click the globe instead.'); } }, 220);
 };
-$('q').onfocus = () => { if (!$('q').value) showRes(PRE); else $('q').oninput(); };
+$('q').onfocus = () => { loadPeaks(); if (!$('q').value) showRes(PRE); else $('q').oninput(); };
 $('q').onblur = () => setTimeout(() => { $('results').hidden = true; $('q').setAttribute('aria-expanded', false); }, 180);
-const go = r => { if (!r) return; $('q').value = ''; $('q').blur(); showRes([]); openPoint(r[2], r[3], { title: r[0], sub: r[1], fly: .09 }); };
+const go = r => { if (!r) return; $('q').value = ''; $('q').blur(); showRes([]); if (r[5] !== undefined) openPeak(r[5], { fly: .03 }); else openPoint(r[2], r[3], { title: r[0], sub: r[1], fly: .09 }); };
 $('q').onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); cur = clamp(cur + (e.key === 'ArrowDown' ? 1 : -1), 0, res.length - 1);[...$('results').children].forEach((l, i) => l.setAttribute('aria-selected', i === cur)); $('q').setAttribute('aria-activedescendant', 'r' + cur); } else if (e.key === 'Enter') { if (res.length) go(res[Math.max(0, cur)]); else wantGo = true; } else if (e.key === 'Escape') $('q').blur(); };
 $('results').onpointerdown = e => { const l = e.target.closest('[data-i]'); if (l) { e.preventDefault(); go(res[l.dataset.i]); } };
 
@@ -888,7 +931,7 @@ function frame(now) {
   fieldM.u.op.value = lerp(.2, .7, clamp((view.alt - .05) / .5, 0, 1)) * fieldFade;
   radarM.u.op.value = lerp(.4, 1, clamp((view.alt - .06) / .5, 0, 1)); radarM.visible = radarWanted() && !offset && recent(radarM, 2);
   auroraM.u.op.value = .72 * clamp((view.alt - .35) / .7, 0, 1); auroraM.visible = on.aurora && !offset && recent(auroraM, 3) && view.alt > .36; halo.visible = view.alt > .25;
-  evTime.value = now / 1e3; stepWind(dt);
+  evTime.value = now / 1e3; stepWind(dt); drawPeaks();
   if (updateTiles(now, dt)) dirty = true; if (updateLabels(now, changed)) dirty = true;
   renderer.render(scene, cam);
 }
@@ -914,4 +957,4 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
   setInterval(tick, 5000);
   await cities; if (sel) { if (sel.auto) { Object.assign(sel, placeName(sel.lat, sel.lon)); renderPanel(); } } else if (m && Math.abs(m[1]) <= 90) openPoint(+m[1], +m[2], { fly: .25 });
 })();
-window.__wn = { aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
+window.__wn = { aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, peakCount, get peaks() { return PK; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
