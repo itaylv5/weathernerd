@@ -615,9 +615,9 @@ async function loadPeaks() {
     fragmentShader: 'varying float s;void main(){vec2 p=gl_PointCoord;float d=p.y-.08-abs(p.x-.5)*1.7;float e=1.2/s;float a=smoothstep(0.,e,d)*smoothstep(0.,e,.94-p.y);if(a<.02)discard;float in_=smoothstep(.1,.1+e,d-.0)*smoothstep(0.,e,.84-p.y);gl_FragColor=vec4(mix(vec3(.02,.12,.16),mix(vec3(.78,.88,.95),vec3(1.),step(p.y,.5)),in_),a);}'
   })); o.mesh.frustumCulled = false; o.mesh.renderOrder = 60; scene.add(o.mesh); lifted.push([o.mesh, 1.0014]); PK = o; relabel();
 }
-// how many peaks matter at this zoom: those that stand alone for at least ~42 pixels
+// how many peaks matter at this zoom: those that stand alone for at least ~54 pixels
 function peakCount() {
-  if (!PK || !on.peaks || view.alt > PEAK_ALT) return 0; const cut = Math.max(.6, 2 * view.alt * Math.tan(20 * D2R) / VH * 6371 * (low ? 60 : 42)); PK.mesh.material.uniforms.cut.value = cut;
+  if (!PK || !on.peaks || view.alt > PEAK_ALT) return 0; const cut = Math.max(.6, 2 * view.alt * Math.tan(20 * D2R) / VH * 6371 * (low ? 70 : 54)); PK.mesh.material.uniforms.cut.value = cut;
   let a = 0, b = PK.n; while (a < b) { const m = a + b >> 1; PK.iso[m] >= cut ? a = m + 1 : b = m; } return a;
 }
 function drawPeaks() { if (on.peaks && view.alt < PEAK_ALT && !PK) loadPeaks(); if (!PK) return; const n = peakCount(); PK.mesh.visible = n > 0; PK.mesh.geometry.setDrawRange(0, n); }
@@ -862,8 +862,11 @@ let sT, res = [], cur = -1, wantGo = false;
 const PRE = [['Oymyakon', 'Sakha, Russia', 63.4622, 142.7949], ['Verkhoyansk', 'Sakha, Russia', 67.5447, 133.385], ['Ust-Koksa', 'Altai Mountains, Russia', 50.27, 85.61], ['Severobaikalsk', 'Lake Baikal, Russia', 55.635, 109.327], ['La Rinconada', 'Andes, Peru', -14.633, -69.447], ['Everest Base Camp', 'Nepal', 28.007, 86.859], ['Vostok Station', 'Antarctica', -78.464, 106.837]];
 function showRes(L, msg) { res = L; cur = -1; const u = $('results'); u.hidden = !L.length && !msg; $('q').setAttribute('aria-expanded', !u.hidden); u.innerHTML = L.map((r, i) => `<li role="option" id="r${i}" data-i="${i}"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></li>`).join('') || `<li class="mute">${esc(msg)}</li>`; }
 function localFind(q) { q = plain(q); const o = []; for (let i = 0; i < C.n && o.length < 6; i++) if (C.key[i].startsWith(q)) o.push([C.name[i], country(C.cc[i]), C.lat[i], C.lon[i]]); return [...o, ...findPeaks(q, 3)]; }
-// "everest" also finds Mount Everest; the most isolated peaks come first
-function findPeaks(q, max) { q = plain(q); const o = []; if (PK && q.length > 2) for (let i = 0; i < PK.n && o.length < max; i++) if (PK.key[i].startsWith(q) || PK.key[i].includes(' ' + q)) o.push([PK.name[i], `Mountain peak, ${Hg(PK.ele[i])}`, PK.lat[i], PK.lon[i], PK.ele[i], i]); return o; }
+// "everest" also finds Mount Everest. Exact names first, then the highest.
+function findPeaks(q, max) {
+  q = plain(q); if (!PK || q.length < 3) return []; const o = []; for (let i = 0; i < PK.n && o.length < 60; i++) { const k = PK.key[i]; if (k.startsWith(q) || k.includes(' ' + q)) o.push(i); }
+  return o.sort((a, b) => (PK.key[b] === q) - (PK.key[a] === q) || PK.ele[b] - PK.ele[a]).slice(0, max).map(i => { const c = nearestCity(PK.lat[i], PK.lon[i]); return [PK.name[i], `Mountain peak, ${c && c.km < 400 ? country(C.cc[c.i]) + ', ' : ''}${Hg(PK.ele[i])}`, PK.lat[i], PK.lon[i], PK.ele[i], i]; });
+}
 $('q').oninput = () => {
   clearTimeout(sT); wantGo = false; const q = $('q').value.trim(); if (!q) return showRes(PRE);
   const m = q.match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/); if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) return showRes([[coord(+m[1], +m[2]), 'Go to these coordinates', +m[1], +m[2]]]);
