@@ -110,6 +110,8 @@ There is no dev server, watch mode, linter or type checker.
 
 **Look (v0.8.1):** level 0 is meant to look exactly like v0.6.1 (antialiasing, moving wind); the owner asked for that look back after v0.7. Don't trade it away for speed.
 
+**Address:** the owner wants an address without their username. `weathernerd` on GitHub belongs to someone else, so `weathernerd.github.io` is impossible. `vercel.json` is ready for importing this repository into Vercel under the project name `weathernerd`; GitHub Pages keeps working alongside.
+
 **Updates:** the website compares itself with `version.txt` at start and every 30 minutes, and reloads once when it is an old saved copy. Raise the version in `package.json` with every release.
 
 **v0.7.0 mistake:** a trailing comment swallowed `renderer.setSize()`, so the live globe was drawn at 300x150 for a while. `crash` and `soft` now check the canvas size.
