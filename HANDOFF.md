@@ -1,6 +1,6 @@
 # weathernerd: handoff
 
-Updated 2026-12-27 (v0.3). Live at https://itaylv5.github.io/weathernerd-app/ (every push to `main` publishes). `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
+Updated 2026-12-29 (v0.8.1). Live at https://itaylv5.github.io/weathernerd/ (every push to `main` publishes). `[UNVERIFIED]` means it was assumed or never confirmed against the real service.
 
 ## 1. App overview
 
