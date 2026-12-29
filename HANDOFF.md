@@ -31,7 +31,7 @@ open weathernerd.html   # macOS; otherwise open the file in a browser
 # tests
 pip install playwright pillow psutil && playwright install chromium
 npm run test:unit    # a second: units, sun, grid, MET Norway, blending, call budget
-npm test             # unit tests, then fifteen end-to-end scenarios in parallel (about 1.5 min)
+npm test             # unit tests, then sixteen end-to-end scenarios in parallel (about 1.5 min)
 python3 test/e2e.py globe   # one scenario
 ```
 
@@ -104,7 +104,11 @@ There is no dev server, watch mode, linter or type checker.
 
 **Panel (v0.3):** `renderPanel()` builds a list of sections and `paint()` touches only those that changed. Folded sections aren't built.
 
-**The owner's crash (open):** a new Acer laptop, first seen on v0.2, again on v0.6.1; browser and symptom not known yet. Never reproduced here: 700 random actions over 85 s in three runs showed flat memory and no errors, but this was software rendering. The suspect is graphics-chip use `[UNVERIFIED]`. v0.7 lowers it (no antialiasing on high-density screens, at most 3.6 million pixels, only on-screen peaks sent to the chip, wind rests after 1 minute) and adds a **flight recorder** (`blackbox.js`): after a crash the app opens in Low power and shows a report to copy. **Ask the owner for that report first.** "Report a problem" in the feeds list shows it any time.
+**The owner's crash (open):** a new Acer laptop: "frozen screen and then black, or just black right away", which fits the graphics chip or its driver hanging and resetting `[UNVERIFIED]`. Never reproduced here (software rendering only). **Ask for the crash report first**; "Report a problem" in the feeds list shows it any time.
+
+**Graphics levels (v0.8):** `GFX` 0 full, 1 light (no float textures or render targets, small canvas, chip in low-power mode), 2 no graphics chip: `soft.js` draws the globe pixel by pixel on the processor, `drawSoft()` in `main.js` adds borders and markers. `degrade()` restarts the page one level lower when WebGL is lost or no picture appears for 9 s; an unfinished earlier session (`blackbox.js`) does the same. The level is kept in `?g=` and localStorage. "Use full graphics" goes back to 0. Test a level by opening `?g=1` or `?g=2`.
+
+**v0.7.0 mistake:** a trailing comment swallowed `renderer.setSize()`, so the live globe was drawn at 300x150 for a while. `crash` and `soft` now check the canvas size.
 
 **Call costs** (read from Open-Meteo's open-source server code): each location costs at least 1 call; a request costs (variables x models) / 10 when that is more. Opening a place costs about 16.
 

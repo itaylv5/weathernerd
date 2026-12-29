@@ -8,6 +8,7 @@ import { NX, NY, GV, HALF, JOBS, rowStep, newRaw, halfDone, utcDay, canResume, a
 import { HV, DV, reshapeMet } from './metno.js';
 import { MODELS, BV, blend, center, covers, opinions, splitModels, valueAt } from './consensus.js';
 import { applyShift, correction, nearby, nice, reading } from './stations.js';
+import { raster, strokes } from './soft.js';
 import { makeBox, report } from './blackbox.js';
 import { ALERTS, extra, parseAlerts, parseGdacs, pickNatural } from './happening.js';
 import STATIONS from '../assets/stations.json' with { type: 'json' };
@@ -29,6 +30,12 @@ const fmtDate = (ms, o) => { const k = JSON.stringify(o); let f = FMT.get(k); if
 const clockAt = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const when = ms => new Date(ms).toDateString() === new Date().toDateString() ? clockAt(ms) : new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 setImperial(store.get('imperial', /^(en-US|en-LR|my)/.test(navigator.language)));
+// How the globe is drawn: 0 full, 1 light (plainest use of the graphics chip), 2 without the graphics chip at all.
+// Steps up by itself when the chip or its driver fails. Kept in the address too, so it survives even a hard crash.
+const asked = new URLSearchParams(location.search).get('g'), GFX = /^[012]$/.test(asked || '') ? +asked : store.get('gfx', 0); store.set('gfx', GFX);
+function restart(g) { const u = new URL(location.href); g ? u.searchParams.set('g', g) : u.searchParams.delete('g'); store.set('gfx', g); u.searchParams.set('t', Date.now() % 1e6); if (!g) u.searchParams.set('g', 0); location.replace(u); }
+let leaving = false;
+async function degrade(why) { if (leaving || GFX > 1) return; leaving = true; box.note(why); heartbeat(); const b = { ...box.me, why, gfx: GFX, last: Date.now() }; box.bye(); await Promise.race([putGrid('dead', b), sleep(1500)]); restart(GFX + 1); }
 let low = store.get('low', null); // low power switch; null = never chosen, so decide below
 const box = makeBox({ get: () => { try { return sessionStorage.getItem('wn.box'); } catch { return null; } }, set: v => { try { sessionStorage.setItem('wn.box', v); } catch { } } }, { put: (id, b) => putGrid('box:' + id, b), del: id => putGrid('box:' + id, null) });
 addEventListener('pagehide', () => box.bye()); addEventListener('pageshow', e => { if (e.persisted) box.back(); });
@@ -37,7 +44,9 @@ addEventListener('error', e => box.error(e.message || 'error')); addEventListene
 /* ───────── redraw only when something changed ───────── */
 let db = null; // one shared database connection
 let raf = 0, dirty = true, labelsDirty = true, tileWant = true, booted = false;
-function invalidate() { dirty = true; if (booted && !raf && !document.hidden) raf = requestAnimationFrame(frame); }
+let rafAt = 0, beatAt = performance.now(); // when the next picture was asked for
+function invalidate() { dirty = true; if (booted && !raf && !document.hidden) { raf = requestAnimationFrame(frame); rafAt = performance.now(); } }
+setInterval(() => { const n = performance.now(), gap = n - beatAt; beatAt = n; if (gap > 6000 || document.hidden) { rafAt = n; return; } if (raf && n - rafAt > 9000) degrade('screen stopped updating'); }, 2000);
 const relabel = () => { labelsDirty = true; invalidate(); };
 
 /* ───────── embedded assets ───────── */
@@ -102,23 +111,24 @@ async function bitmap(url, signal, opt) { const r = await fetch(url, { signal })
 
 /* ───────── scene ───────── */
 const canvas = $('globe');
-let renderer;
-try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !low && devicePixelRatio < 1.25, powerPreference: 'default', failIfMajorPerformanceCaveat: false }); }
-catch (e) { $('nogl').hidden = false; throw e; }
-const GPU = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return 'unknown'; } })();
+let renderer = null, soft = null;
+if (GFX < 2) try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !GFX && !low && devicePixelRatio < 1.25, powerPreference: GFX ? 'low-power' : 'default', failIfMajorPerformanceCaveat: false }); } catch { }
+if (!renderer) { // no chip: same scene and camera, drawn by the processor
+  const cv = document.createElement('canvas'); cv.id = 'flat'; canvas.before(cv); soft = { cv, ctx: cv.getContext('2d', { alpha: false, willReadFrequently: true }), small: document.createElement('canvas'), day: null, field: null, radar: null, seg: null };
+  const nil = () => { }; renderer = { capabilities: { getMaxAnisotropy: () => 1, maxTextureSize: 4096 }, info: { memory: {} }, getContext: () => null, setClearColor: nil, initTexture: nil, setRenderTarget: nil, setPixelRatio: nil, getPixelRatio: () => 1, setSize(w, h) { cv.width = w; cv.height = h; }, render: (sc, c) => { if (c === cam) drawSoft(); } };
+}
+const GPU = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return soft ? 'not used' : 'unknown'; } })();
 const noChip = /swiftshader|llvmpipe|basic render|software/i.test(GPU); // the browser is drawing 3D on the processor
-if (low === null) low = noChip;
+if (low === null) low = noChip; if (GFX || soft) low = true;
 renderer.setClearColor(0x05232a);
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 let glLost = false;
 canvas.addEventListener('webglcontextlost', () => {
-  glLost = true; box.me.lost++; box.note('graphics reset'); box.save(); for (const [k, t] of tiles) dropTile(k, t);
-  for (const u of [baseU.day, baseU.night, baseU.sat]) { u.value = blank(); u.w = 0; } baseU.satOn.value = 0; baseU.sat.ready = ''; radarM.ready = false; radarM.u.map.value = blank(); radarT = 0;
-  if (!low) setLow(true); toast('The browser paused the 3D view to save memory. Switched to Low power.'); });
-canvas.addEventListener('webglcontextrestored', () => { glLost = false; tileWant = true; loadBase('texday', baseU.day); loadBase('texnight', baseU.night); loadRadar(); loadAurora(); drawField(); });
+  if (leaving) return; glLost = true; box.me.lost++; toast('The graphics stopped. Restarting with lighter graphics.'); setTimeout(() => degrade('graphics reset'), 700);
+});
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(40, 1, .01, 20);
-const maxAni = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+const maxAni = Math.min(GFX ? 1 : 4, renderer.capabilities.getMaxAnisotropy());
 const sun = { value: new THREE.Vector3(1, 0, 0) };
 const tex = t => { t.colorSpace = THREE.NoColorSpace; t.anisotropy = maxAni; t.wrapS = THREE.RepeatWrapping; return t; };
 const blank = () => { const c = document.createElement('canvas'); c.width = 2; c.height = 1; return tex(new THREE.CanvasTexture(c)); };
@@ -126,7 +136,7 @@ const VS = 'varying vec2 vUv;varying vec3 vP;void main(){vUv=uv;vP=normalize(pos
 const DAYF = 'float dayf(vec3 p){return smoothstep(-.12,.16,dot(p,sun));}';
 
 const baseU = { day: { value: blank() }, night: { value: blank() }, sat: { value: blank() }, satOn: { value: 0 }, sun };
-const globe = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.ShaderMaterial({
+const globe = new THREE.Mesh(new THREE.SphereGeometry(1, GFX ? 96 : 256, GFX ? 48 : 128), new THREE.ShaderMaterial({
   uniforms: baseU, vertexShader: VS,
   fragmentShader: `uniform sampler2D day,night,sat;uniform float satOn;uniform vec3 sun;varying vec2 vUv;varying vec3 vP;${DAYF}
   void main(){vec3 d=texture2D(day,vUv).rgb*1.12;vec3 s=texture2D(sat,vUv).rgb;
@@ -143,7 +153,7 @@ scene.add(halo);
 
 function overlay(r, order, extra = 'c.a*op', at = 'vec2 q=vUv;') {
   const u = { map: { value: blank() }, op: { value: 1 }, sun };
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 192, 96), new THREE.ShaderMaterial({
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, GFX ? 96 : 192, GFX ? 48 : 96), new THREE.ShaderMaterial({
     uniforms: u, transparent: true, depthWrite: false, vertexShader: VS,
     fragmentShader: `uniform sampler2D map;uniform float op;uniform vec3 sun;varying vec2 vUv;varying vec3 vP;${DAYF}void main(){${at}vec4 c=texture2D(map,q);float a=${extra};if(a<.004)discard;gl_FragColor=vec4(c.rgb/max(c.a,.001),a);}`
   }));
@@ -164,6 +174,7 @@ function addBorders() {
   const a = new Float32Array(n * 6); let k = 0;
   for (const l of lines) for (let i = 1; i < l.length; i++) { pos(l[i - 1][1], l[i - 1][0], 1.0009, v).toArray(a, k); pos(l[i][1], l[i][0], 1.0009, v).toArray(a, k + 3); k += 6; }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+  if (soft) soft.seg = a;
   const s = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .34, depthWrite: false })); s.renderOrder = 56; scene.add(s); lifted.push([s, 1.0009]); setLift(); invalidate();
 }
 { // stars
@@ -175,6 +186,7 @@ const baseBlob = {};
 async function loadBase(id, u) {
   const b = baseBlob[id] ??= await embedded(id, 'image/jpeg'), w = low || (small() && id === 'texnight') ? 2048 : 4096;
   if (glLost || u.w === w) return; u.w = w;
+  if (soft) { if (id === 'texday') { const n = 4096, bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = n; c.height = n / 2; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bm, 0, 0, n, n / 2); bm.close(); soft.day = { px: new Uint32Array(x.getImageData(0, 0, n, n / 2).data.buffer), w: n, h: n / 2 }; invalidate(); } return; }
   const bmp = await createImageBitmap(b, { imageOrientation: 'flipY', resizeWidth: w, resizeHeight: w / 2, resizeQuality: 'high' });
   const t = tex(new THREE.Texture(bmp)); t.flipY = false; t.needsUpdate = true; t.onUpdate = () => bmp.close(); renderer.initTexture(t); u.value.dispose(); u.value = t; invalidate();
 }
@@ -265,8 +277,10 @@ let tileOp = 0;
 const tileFS = `uniform sampler2D map;uniform float op;uniform vec3 sun;varying vec2 vUv;varying vec3 vP;${DAYF}void main(){vec3 c=texture2D(map,vUv).rgb*1.08;gl_FragColor=vec4(mix(c*vec3(.42,.5,.58),c,dayf(vP)),op);}`;
 function makeTile(z, x, y, key) {
   const n = 2 ** z, o = { z, key, img: null, seen: 0, ok: false, mesh: null, fade: 0, stop: new AbortController() };
-  bitmap(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, o.stop.signal, { imageOrientation: 'flipY' }).then(img => {
-    if (tiles.get(key) !== o) return img.close(); o.img = img;
+  bitmap(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, o.stop.signal, soft ? undefined : { imageOrientation: 'flipY' }).then(img => {
+    if (tiles.get(key) !== o) return img.close();
+    if (soft) { const x = soft.tile ??= Object.assign(document.createElement('canvas'), { width: 256, height: 256 }).getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); img.close(); o.px = new Uint32Array(x.getImageData(0, 0, 256, 256).data.buffer.slice(0)); o.ok = true; badTiles = 0; tileWant = true; invalidate(); return; }
+    o.img = img;
     const seg = z < 6 ? 24 : z < 9 ? 8 : 4, P3 = [], U = [], I = [], v = new THREE.Vector3();
     for (let j = 0; j <= seg; j++) for (let i = 0; i <= seg; i++) { pos(merc((y + j / seg) / n), (x + i / seg) / n * 360 - 180, 1.0003, v); P3.push(v.x, v.y, v.z); U.push(i / seg, 1 - j / seg); }
     for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; I.push(a, b, a + 1, b, b + 1, a + 1); }
@@ -290,6 +304,7 @@ function updateTiles(now, dt) {
   if (now - tileTick < 180) return true; tileTick = now; tileWant = false;
   if (!tileGroup.visible) { for (const [k, t] of tiles) dropTile(k, t); return busy; }
   const px = 2 * view.alt * Math.tan(20 * D2R) / VH, z = clamp(Math.round(Math.log2(2 * Math.PI * Math.cos(clamp(view.lat, -80, 80) * D2R) / (256 * px))) - (low ? 1 : 0), 3, 13), n = 2 ** z, paused = Date.now() < tilePause;
+  if (soft) soft.z = z;
   let pend = 0;
   for (let j = 0; j <= 9; j++) for (let i = 0; i <= 14; i++) {
     const p = pick(i / 14 * VW, j / 9 * VH); if (!p || Math.abs(p[0]) > 85) continue;
@@ -384,11 +399,25 @@ const fieldMat = new THREE.ShaderMaterial({
 });
 const fieldScene = new THREE.Scene(), flat = new THREE.Camera(); { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fieldMat); q.frustumCulled = false; fieldScene.add(q); }
 let windU = null, windV = null, fieldFade = 1;
+let fcv = null; // the same smoothing as the shader, on the processor
+const curve = (a, b, c, d, t) => b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+function cpuField(s, L) {
+  const w = 288, h = 144, l = lut(L), lo = L.min ?? -1e9, hi = L.max ?? 1e9; fcv ??= Object.assign(document.createElement('canvas'), { width: w, height: h }); const x2 = fcv.getContext('2d', { willReadFrequently: true }), im = x2.createImageData(w, h), D = im.data;
+  for (let y = 0, q = 0; y < h; y++) {
+    const gy = clamp((90 - (y + .5) / h * 180 + 80) / 8, 0, NY - 1), j = Math.min(gy | 0, NY - 2), fy = gy - j, R = [-1, 0, 1, 2].map(d => clamp(j + d, 0, NY - 1) * NX);
+    for (let x = 0; x < w; x++, q += 4) {
+      const gx = (x + .5) / w * NX, i = gx | 0, fx = gx - i, a = (i + NX - 1) % NX, c = (i + 1) % NX, d = (i + 2) % NX, row = b => curve(s[b + a], s[b + i], s[b + c], s[b + d], fx);
+      const v = clamp(curve(row(R[0]), row(R[1]), row(R[2]), row(R[3]), fy), lo, hi), k = clamp(((l.g(v) - l.A) / (l.B - l.A) * (l.n - 1)) | 0, 0, l.n - 1) * 4; D[q] = l.o[k]; D[q + 1] = l.o[k + 1]; D[q + 2] = l.o[k + 2]; D[q + 3] = l.o[k + 3];
+    }
+  }
+  if (soft) { soft.field = { px: D, w, h }; return; } x2.putImageData(im, 0, 0); setTex(fieldM, fcv);
+}
 function drawField() {
   note(); invalidate();
   if (!gridLive()) { windU = windV = null; fieldM.visible = false; return; }
   const h = gridHour(), L = LAYERS[layer]; windU = slice(grid, 'u', h); windV = slice(grid, 'v', h);
-  fieldM.visible = !!L.key; if (!L.key) return;
+  fieldM.visible = !!L.key; if (soft && !L.key) soft.field = null; if (!L.key) return;
+  if (GFX || soft) return cpuField(slice(grid, L.key, h), L);
   gridTex.image.data.set(slice(grid, L.key, h)); gridTex.needsUpdate = true;
   const l = lut(L), u = fieldMat.uniforms; if (!l.tex) { l.tex = new THREE.DataTexture(new Uint8Array(l.o), l.n, 1); l.tex.minFilter = l.tex.magFilter = THREE.LinearFilter; l.tex.needsUpdate = true; }
   u.lutT.value = l.tex; u.A.value = l.A; u.B.value = l.B; u.lo.value = L.min ?? -1e9; u.hi.value = L.max ?? 1e9; u.sq.value = L.scale ? 1 : 0;
@@ -442,6 +471,22 @@ function stepWind(dt) {
   wg.setDrawRange(0, NA * (TL - 1) * 2); wg.attributes.position.needsUpdate = wg.attributes.a.needsUpdate = true;
 }
 
+/* ───────── the globe without the graphics chip ───────── */
+let softN = 1.1e5, softBuf = null, softTimer = 0; const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3(), mvp = new THREE.Matrix4();
+function drawSoft(sharp = false) {
+  const { cv, ctx, small: sm } = soft, W = cv.width, H = cv.height, t0 = performance.now(); if (!soft.day) { ctx.fillStyle = '#05232a'; ctx.fillRect(0, 0, W, H); return; }
+  const k = Math.min(1, Math.sqrt((sharp ? 6e5 : softN) / (W * H))), w = Math.max(80, W * k | 0), h = Math.max(60, H * k | 0); if (sm.width !== w || sm.height !== h) { sm.width = w; sm.height = h; softBuf = null; }
+  const x = sm.getContext('2d', { willReadFrequently: true }); softBuf ??= x.createImageData(w, h); const c = cam.position, un = (v, a, b) => v.set(a, b, .5).unproject(cam).sub(c);
+  un(vA, -1 + 1 / w, 1 - 1 / h); un(vB, 1 + 1 / w, 1 - 1 / h).sub(vA).divideScalar(w); un(vC, -1 + 1 / w, -1 - 1 / h).sub(vA).divideScalar(h);
+  raster({ buf: new Uint32Array(softBuf.data.buffer), w, h, c: c.toArray(), d0: vA.toArray(), dx: vB.toArray(), dy: vC.toArray(), day: soft.day, sun: sun.value.toArray(), bg: 0xff2a2305, field: fieldM.visible && soft.field ? { ...soft.field, op: fieldM.u.op.value } : null, radar: radarM.visible && soft.radar ? { ...soft.radar, op: radarM.u.op.value } : null, tiles: tileOp > .3 && soft.z ? { z: soft.z, get: (a, b) => tiles.get(`${soft.z}/${b}/${a}`)?.px } : null });
+  x.putImageData(softBuf, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(sm, 0, 0, W, H);
+  if (soft.seg) { ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1; mvp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); strokes(ctx, soft.seg, mvp.elements, c.toArray(), W, H); }
+  for (const e of shown) { const s = project(e.lat, e.lon); if (!s) continue; ctx.beginPath(); ctx.arc(s[0], s[1], e.size / 2 + 1, 0, 7); ctx.fillStyle = (KIND[e.kind] || KIND.other)[1]; ctx.fill(); ctx.strokeStyle = '#05232a'; ctx.stroke(); }
+  if (PK?.mesh.visible) { const P = PK.mesh.geometry.attributes.position.array, n = PK.mesh.geometry.drawRange.count; ctx.fillStyle = '#e4eef6'; ctx.strokeStyle = '#05232a'; for (let i = 0; i < n; i++) { const s = project(...toLL(vA.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]))); if (!s || s[0] < 0 || s[0] > W || s[1] < 0 || s[1] > H) continue; ctx.beginPath(); ctx.moveTo(s[0], s[1] - 5); ctx.lineTo(s[0] + 5, s[1] + 4); ctx.lineTo(s[0] - 5, s[1] + 4); ctx.closePath(); ctx.fill(); ctx.stroke(); } }
+  if (sharp) return; const ms = performance.now() - t0; softN = clamp(softN * (ms > 26 ? .85 : ms < 14 ? 1.08 : 1), 3e4, 3.5e5); // as sharp as this computer can manage while moving
+  clearTimeout(softTimer); softTimer = setTimeout(() => { if (!raf || !camBusy) drawSoft(true); }, 160); // then once more, sharp, when it stops
+}
+
 /* ───────── radar (measured rain, newest scan) ───────── */
 let radarOn = store.get('radar', true), radarT = 0;
 // Radar belongs to the "Rain and snow" view only, and is not even downloaded until that view is opened
@@ -450,6 +495,12 @@ async function loadRadar() {
   if (!radarWanted() || radarBusy || glLost) return; radarBusy = true;
   try {
     const j = await getJSON('https://api.rainviewer.com/public/weather-maps.json'), f = j.radar.past.at(-1); if (f.time === radarT) { feed('Rain radar', 'ok', '', f.time * 1e3); return; }
+    if (GFX || soft) {
+      const S = 512, cv = Object.assign(document.createElement('canvas'), { width: 2048, height: 2048 }), x2 = cv.getContext('2d', { willReadFrequently: true }); let good = 0;
+      await Promise.all([...Array(16)].map(async (_, q) => { try { const b = await bitmap(`${j.host}${f.path}/512/2/${q % 4}/${q >> 2}/2/1_1.png`); x2.drawImage(b, q % 4 * S, (q >> 2) * S); b.close(); good++; } catch { } })); if (good < 16) throw 0;
+      if (soft) soft.radar = { px: new Uint32Array(x2.getImageData(0, 0, 2048, 2048).data.buffer), n: 2048 }; else { setTex(radarM, cv); radarM.u.map.value.flipY = false; }
+      radarM.ready = true; radarM.at = f.time * 1e3; radarT = f.time; feed('Rain radar', 'ok', '', radarM.at); invalidate(); return;
+    }
     const Z = small() || low ? 2 : 3, n = 2 ** Z, S = 512, dst = new THREE.DataTexture(null, n * S, n * S); dst.minFilter = dst.magFilter = THREE.LinearFilter; dst.wrapS = THREE.RepeatWrapping; dst.source.dataReady = false; dst.needsUpdate = true; renderer.initTexture(dst);
     let k = 0, good = 0; const worker = async () => { while (k < n * n) { const q = k++, x = q % n, y = q / n | 0; try { const b = await bitmap(`${j.host}${f.path}/512/${Z}/${x}/${y}/2/1_1.png`, undefined, { premultiplyAlpha: 'premultiply' }); const s = new THREE.Texture(b); renderer.copyTextureToTexture(s, dst, null, new THREE.Vector2(x * S, y * S)); b.close(); good++; } catch { } } };
     await Promise.all([...Array(8)].map(worker));
@@ -543,6 +594,7 @@ $('kinds').onchange = e => {
 };
 function setLow(v) { store.set('low', low = v); resize(); drawEvents(); relabel(); tileWant = true; loadBase('texday', baseU.day); loadBase('texnight', baseU.night); toast(v ? 'Low power: no moving wind, fewer redraws, lighter images' : 'Full quality'); }
 async function satellite(v) {
+  if (soft && v) { toast('Yesterday’s picture needs the graphics chip'); return renderKinds(); }
   if (!v) { baseU.satOn.value = 0; tileWant = true; return invalidate(); }
   const d = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
   if (baseU.sat.ready !== d) {
@@ -917,7 +969,8 @@ const TIERS = [[1.5, 1], [1.25, .6], [1, .35], [.75, .2]]; let tier = 0;
 function resize() {
   placeNow();
   VW = canvas.clientWidth || 1; VH = canvas.clientHeight || 1; const [r, w] = TIERS[tier]; NA = Math.round(NP * w);
-  renderer.setPixelRatio(Math.max(.6, Math.min(devicePixelRatio, low ? 1 : r, Math.sqrt((low ? 2e6 : 3.6e6) / (VW * VH))))); // never more than ~3.6 million pixels, whatever the screen renderer.setSize(VW, VH, false); evMat.uniforms.dpr.value = renderer.getPixelRatio(); pv = ''; tileWant = true; relabel();
+  renderer.setPixelRatio(Math.max(.6, Math.min(devicePixelRatio, low ? 1 : r, Math.sqrt((GFX ? 1.3e6 : low ? 2e6 : 3.6e6) / (VW * VH))))); // never more than ~3.6 million pixels, whatever the screen
+  renderer.setSize(VW, VH, false); evMat.uniforms.dpr.value = renderer.getPixelRatio(); pv = ''; tileWant = true; relabel();
   if (booted && !glLost && draws) { place(); renderer.render(scene, cam); } // resizing clears the picture: repaint at once
 }
 addEventListener('resize', resize);
@@ -934,7 +987,7 @@ function frame(now) {
   const moving = camBusy || fly || zt || ptrs.size || spin[0] || spin[1] || playing || fieldFade < 1;
   const ambient = !low && now - active < IDLE && (windShows() || pulses);
   if (!moving && !ambient && !dirty) { prevRaf = 0; last = 0; return; } // nothing to do: stop until something calls invalidate()
-  raf = requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame); rafAt = performance.now();
   if (now - last < 1000 / (moving && !low ? 60 : 30) - 3) return; // frame rate cap: 60 while moving, 30 otherwise
   const dt = last ? Math.min(.1, (now - last) / 1e3) : .016; last = now; dirty = false; draws++;
   if (playing) { const m = maxOff(); setOffset(offset + dt * 5 > m ? 0 : offset + dt * 5, true); }
@@ -961,8 +1014,9 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
 (async () => {
   const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)$/); // read before a quick click can change it
   booted = true; unitBtn(); renderLegend(); renderKinds(); renderSaved(); renderNow(); setOffset(0); clock(); resize();
-  await loadBase('texday', baseU.day); document.body.classList.add('ready'); relabel();
-  const cities = loadCities(); loadBase('texnight', baseU.night); setTimeout(addBorders, 30);
+  try { await Promise.race([loadBase('texday', baseU.day), sleep(12000)]); } catch (e) { box.error(e.message); } // never let a picture hold up the weather
+  document.body.classList.add('ready'); relabel();
+  const cities = loadCities(); loadBase('texnight', baseU.night).catch(e => box.error(e.message)); setTimeout(addBorders, 30);
   loadGrid(); loadQuakes(); loadEonet(); loadGdacs(); loadAlerts(); loadRadar(); loadAurora(); restoreSaved().then(loadSaved);
   every(clock, 5e3); every(loadQuakes, 6e4); every(loadEonet, 15 * 6e4); every(loadGdacs, 10 * 6e4); every(loadAlerts, 2 * 6e4); every(() => loadRadar(), 5 * 6e4); every(loadAurora, 10 * 6e4); every(loadSaved, 15 * 6e4);
   every(() => sel && !data?.fail && loadPoint(), 10 * 6e4);
@@ -971,19 +1025,22 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
   setInterval(tick, 5000);
   await cities; if (sel) { if (sel.auto) { Object.assign(sel, placeName(sel.lat, sel.lon)); renderPanel(); } } else if (m && Math.abs(m[1]) <= 90) openPoint(+m[1], +m[2], { fly: .25 });
 })();
-const system = () => ({ version: VERSION, browser: navigator.userAgent, graphics: GPU, screen: `${screen.width}x${screen.height} at ${devicePixelRatio}`, memory: `${navigator.deviceMemory ?? '?'} GB, ${navigator.hardwareConcurrency ?? '?'} threads` });
+const system = () => ({ version: VERSION, browser: navigator.userAgent, graphics: GPU, 'graphics level': GFX, screen: `${screen.width}x${screen.height} at ${devicePixelRatio}`, memory: `${navigator.deviceMemory ?? '?'} GB, ${navigator.hardwareConcurrency ?? '?'} threads` });
 let beat = 0;
-function heartbeat() { const m = performance.memory, i = renderer.info.memory; box.me.info = { 'low power': low, quality: tier, 'frames drawn': draws, 'new frames per second': ((draws - beat) / 5).toFixed(0), 'zoom height': view.alt.toFixed(3), 'page memory': m ? `${m.usedJSHeapSize >> 20} MB` : '?', images: i.textures, tiles: tiles.size, canvas: `${canvas.width}x${canvas.height}` }; beat = draws; box.save(); }
+function heartbeat() { const m = performance.memory, i = renderer.info.memory; box.me.info = { level: GFX, 'low power': low, quality: tier, 'frames drawn': draws, 'new frames per second': ((draws - beat) / 5).toFixed(0), 'zoom height': view.alt.toFixed(3), 'page memory': m ? `${m.usedJSHeapSize >> 20} MB` : '?', images: i.textures, tiles: tiles.size, canvas: `${canvas.width}x${canvas.height}` }; beat = draws; box.save(); }
 setInterval(heartbeat, 5000); setTimeout(heartbeat, 1000);
 function showReport(b) {
-  $('crasht').textContent = b ? 'weathernerd stopped unexpectedly last time' : 'Problem report'; $('crashp').textContent = b ? 'It has started in Low power, which is easier on your computer. This report says what it was doing. Copy it and send it to whoever helps you with the app.' : 'This says what your computer is and what the app has been doing. It contains no places or searches, and nothing is sent by itself.';
+  const now = ['', 'It restarted with lighter graphics.', 'It restarted without using your graphics chip at all.'][soft ? 2 : GFX];
+  $('crasht').textContent = b ? (b.why ? 'The graphics stopped working' : 'weathernerd stopped unexpectedly last time') : 'Problem report'; $('crashp').textContent = b ? `${now} To help find the cause, copy this report and send it to whoever helps you with the app.` : 'This says what your computer is and what the app has been doing. It contains no places or searches, and nothing is sent by itself.';
   if (!b) heartbeat(); $('crashr').value = report(b || box.me, system()); $('crash').hidden = false;
 }
 $('crashc').onclick = async () => { const t = $('crashr'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } $('crashc').textContent = 'Copied'; };
-$('crashx').onclick = () => { $('crash').hidden = true; $('crashc').textContent = 'Copy report'; }; $('rep').onclick = () => showReport(null);
+$('crashx').onclick = () => { $('crash').hidden = true; $('crashc').textContent = 'Copy report'; }; $('rep').onclick = () => showReport(null); $('full').hidden = !GFX; $('full').onclick = () => restart(0);
 (async () => { // did an earlier session end without a goodbye?
   let list = []; try { const d = await idb(); list = await new Promise((r, x) => { const q = d.transaction('k').objectStore('k').getAll(IDBKeyRange.bound('box:', 'box:\uffff')); q.onsuccess = () => r(q.result); q.onerror = x; }); } catch { }
-  const dead = box.recover(list, performance.getEntriesByType('navigation')[0]?.type === 'reload'); if (dead) { if (!low) setLow(true); store.set('low', true); showReport(dead); }
+  const dead = box.recover(list, performance.getEntriesByType('navigation')[0]?.type === 'reload'); 
+  const kept = await readGrid('dead'); if (kept) { await putGrid('dead', null); return showReport(kept); }
+  if (dead) { const g = Math.min(2, (dead.info?.level ?? 0) + 1); if (g > GFX) { leaving = true; await putGrid('dead', dead); box.bye(); return restart(g); } showReport(dead); }
 })();
-$('chip').hidden = !noChip;
-window.__wn = { box, aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, peakCount, get peaks() { return PK; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
+$('chip').hidden = !noChip || GFX > 0;
+window.__wn = { box, aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, peakCount, get peaks() { return PK; }, GFX, get soft() { return soft; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };

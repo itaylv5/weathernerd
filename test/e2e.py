@@ -68,23 +68,31 @@ def old(b, errs):  # a day later with the grid service down: colours are marked 
     expect(p2.locator('#live')).not_to_contain_text('All'); shot(p2, 'old.png')
     p3 = pg.context.new_page(); p3.set_default_timeout(45000); p3.add_init_script(shift(90)); p3.route(lambda u: u.startswith('http'), mock.handle); p3.goto(F); p3.wait_for_selector('body.ready'); p3.wait_for_timeout(2500); assert not p3.evaluate('!!__wn.grid'), 'a forecast that has run out must not be shown'
 
-def crash(b, errs):  # the browser takes the graphics away, then the tab dies: the page recovers and starts lighter
-    ALLOWED.append('does not belong to this context')  # three.js tidying up objects of the lost context
-    pg = open_page(b, errs, "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','false')"); pg.wait_for_function('__wn.grid'); pg.evaluate("__wn.flyTo(40,-100,.3)"); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.mesh)')
-    pg.evaluate("(()=>{window.x=__wn.renderer.getContext().getExtension('WEBGL_lose_context');x.loseContext()})()"); expect(pg.locator('#toast')).to_contain_text('save memory'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'low power')
-    pg.wait_for_timeout(500); n = pg.evaluate('__wn.draws'); pg.evaluate('x.restoreContext()'); pg.wait_for_function(f'__wn.draws>{n}+3 && [...__wn.tiles.values()].some(t=>t.mesh)'); shot(pg, 'restored.png')
-    pg.evaluate("localStorage['wn.low']='false'"); pg.reload(); pg.wait_for_selector('body.ready'); eq(pg.evaluate("localStorage['wn.low']"), 'false', 'an ordinary reload is not a crash')
-    c = pg.context; pg.evaluate("__wn.openPoint(10,10)"); pg.wait_for_timeout(9000); pg.on('crash', lambda *_: None)  # long enough for two notes to reach the disk
-    import os, signal, psutil  # kill the tab's process outright, like a real crash
+LOSE = "(()=>{__wn.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()})()"
+def crash(b, errs):  # graphics die: restart lighter, then without the chip. A killed tab is noticed at the next start.
+    import os, signal, psutil
+    pg = open_page(b, errs, "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','false')"); pg.wait_for_function('__wn.grid'); eq(pg.evaluate("document.querySelector('#globe').width/innerWidth"), 1, 'the globe is drawn at the size it is shown'); D = pg.locator('#crash')
+    pg.evaluate(LOSE); pg.wait_for_function('window.__wn?.GFX===1'); expect(D).to_contain_text('graphics stopped working'); expect(D).to_contain_text('lighter graphics'); assert 'graphics reset' in pg.input_value('#crashr'); pg.click('#crashx'); pg.wait_for_function('__wn.grid && __wn.draws>5'); pg.wait_for_timeout(1500); shot(pg, 'light.png')
+    pg.evaluate(LOSE); pg.wait_for_function('window.__wn?.GFX===2'); expect(D).to_contain_text('without using your graphics chip'); pg.click('#crashx'); assert pg.evaluate('!!__wn.soft'); pg.reload(); pg.wait_for_function('window.__wn?.GFX===2'); expect(D).to_be_hidden(); pg.locator('#live').click(); expect(pg.locator('#full')).to_be_visible(); pg.click('#rep'); assert 'graphics: not used' in pg.input_value('#crashr'); pg.click('#crashx'); pg.click('#full'); pg.wait_for_function('window.__wn?.GFX===0')
+    pg.wait_for_function('__wn.grid'); pg.evaluate("__wn.openPoint(10,10)"); pg.wait_for_timeout(5500); c = pg.context
     for q in psutil.Process().children(recursive=True):
         try:
             if '--type=renderer' in ' '.join(q.cmdline()): os.kill(q.pid, signal.SIGKILL)
         except psutil.Error: pass
-    try: pg.wait_for_timeout(500)
-    except Exception: pass
-    pg = c.new_page(); pg.set_default_timeout(45000); pg.add_init_script("(()=>{const n=Date.now.bind(Date);Date.now=()=>n()+200000})()"); pg.route(lambda u: u.startswith('http'), mock.handle); pg.goto(F); pg.wait_for_selector('body.ready')
-    expect(pg.locator('#crash')).to_contain_text('stopped unexpectedly'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'starts light after a crash'); rep = pg.input_value('#crashr'); assert 'opened a place' in rep and 'frames drawn' in rep, rep; pg.click('#crashx'); shot(pg, 'after-crash.png')
-    pg.reload(); pg.wait_for_selector('body.ready'); expect(pg.locator('#crash')).to_be_hidden(); pg.locator('#live').click(); pg.click('#rep'); assert 'browser:' in pg.input_value('#crashr'); shot(pg, 'report.png')
+    pg.wait_for_timeout(500) if not pg.is_closed() and False else time.sleep(.5)
+    pg = c.new_page(); pg.set_default_timeout(45000); pg.add_init_script("(()=>{const n=Date.now.bind(Date);Date.now=()=>n()+200000})()"); pg.route(lambda u: u.startswith('http'), mock.handle); pg.goto(F); pg.wait_for_function('window.__wn?.GFX===1'); D = pg.locator('#crash')
+    expect(D).to_contain_text('stopped unexpectedly'); rep = pg.input_value('#crashr'); assert 'opened a place' in rep and 'frames drawn' in rep, rep
+
+def soft(b, errs):  # the globe without the graphics chip does everything that matters
+    global F; F0 = F; F = F + '?g=2'
+    try: pg = open_page(b, errs, viewport=dict(width=1200, height=720))
+    finally: F = F0
+    pg.wait_for_function('__wn.grid'); eq(pg.evaluate('[__wn.soft.cv.width,__wn.soft.cv.height]'), [1200, 720], 'canvas size'); P = "([x,y])=>[...__wn.soft.ctx.getImageData(x,y,1,1).data].slice(0,3).join()"
+    pg.wait_for_timeout(1200); seen = set()
+    for k in ('temp', 'wind', 'press', 'none'): pg.click(f'#layers [data-k={k}]'); pg.wait_for_timeout(700); seen.add(pg.evaluate(P, [600, 300]))
+    eq(len(seen), 4, 'each layer paints its own colours'); pg.click('#layers [data-k=rain]'); pg.wait_for_function('__wn.radar && __wn.soft.radar')
+    pg.evaluate("__wn.flyTo(45.9,7.2,.05)"); pg.wait_for_selector('.lab.peak', state='attached'); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.px)'); pg.wait_for_timeout(1500); shot(pg, 'soft.png'); pg.evaluate('__wn.flyTo(30,-42,.4)'); pg.wait_for_timeout(3500); pg.mouse.click(560, 300); pg.wait_for_selector('.chart'); pg.wait_for_timeout(600); m = pg.evaluate(RING); assert abs(m[0] - 560) < 1.5 and abs(m[1] - 300) < 1.5, m
+    a = pg.evaluate('__wn.view.alt'); pg.mouse.move(600, 300); pg.mouse.wheel(0, 300); pg.wait_for_function(f'__wn.view.alt>{a * 1.2}'); pg.wait_for_timeout(1500); n = pg.evaluate('__wn.draws'); pg.wait_for_timeout(1500); assert pg.evaluate('__wn.draws') - n <= 2, 'keeps drawing while idle'
 
 LABEL = "(()=>{for(const e of document.querySelectorAll('.lab.city span')){const b=e.getBoundingClientRect();if(b.left>%d&&b.right<%d&&b.top>%d&&b.bottom<%d)return [b.left+b.width/2,b.top+b.height/2,e.firstChild.textContent.trim()]}})()"
 def mouse(b, errs):  # city names must not block the globe: scroll, drag and click on them
@@ -153,7 +161,7 @@ def peaks(b, errs):  # mountains appear when zooming in, open with the summit's 
     p2 = b.new_page(); got = []; p2.on('request', lambda r: got.append(r.url)); p2.route(lambda u: u.startswith('http') and not u.startswith(base), mock.handle); p2.add_init_script(LOW); p2.goto(base); p2.wait_for_selector('body.ready'); p2.wait_for_timeout(1500); eq([u for u in got if 'peaks' in u], [], 'peaks file fetched too early')
     p2.evaluate("__wn.flyTo(45.9,7.2,.05)"); p2.wait_for_selector('.lab.peak', state='attached', timeout=30000); eq(len([u for u in got if 'peaks.bin' in u]), 1, 'peaks file requests')
 
-ALL = dict(peaks=peaks, anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
+ALL = dict(soft=soft, peaks=peaks, anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)
 if __name__ == '__main__':
     if len(sys.argv) == 2:
         errs = []; t = time.time()
