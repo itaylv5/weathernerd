@@ -4,7 +4,7 @@ Updated 2026-12-27 (v0.3). Live at https://itaylv5.github.io/weathernerd-app/ (e
 
 ## 1. App overview
 
-- Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (the globe's slider still covers 48 h), a ~10 day outlook and secondary stats. Save places for quick access.
+- Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (the globe's slider covers the same 24 h), a ~10 day outlook and secondary stats. Save places for quick access.
 - **Every place forecast is a blend:** half Open-Meteo's "best match" (the best local model), half the average of six global models (ECMWF 9 km, NOAA, DWD, Canada, Météo-France, UK Met Office) and MET Norway. Real readings from nearby airport stations then nudge the next few hours. The panel lists what each source says.
 - A short list of natural events and interesting weather. Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
 - For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
@@ -107,6 +107,10 @@ There is no dev server, watch mode, linter or type checker.
 **The owner's crash (open):** a new Acer laptop: "frozen screen and then black, or just black right away", which fits the graphics chip or its driver hanging and resetting `[UNVERIFIED]`. Never reproduced here (software rendering only). **Ask for the crash report first**; "Report a problem" in the feeds list shows it any time.
 
 **Graphics levels (v0.8):** `GFX` 0 full, 1 light (no float textures or render targets, small canvas, chip in low-power mode), 2 no graphics chip: `soft.js` draws the globe pixel by pixel on the processor, `drawSoft()` in `main.js` adds borders and markers. `degrade()` restarts the page one level lower when WebGL is lost or no picture appears for 9 s; an unfinished earlier session (`blackbox.js`) does the same. The level is kept in `?g=` and localStorage. "Use full graphics" goes back to 0. Test a level by opening `?g=1` or `?g=2`.
+
+**Look (v0.8.1):** level 0 is meant to look exactly like v0.6.1 (antialiasing, moving wind); the owner asked for that look back after v0.7. Don't trade it away for speed.
+
+**Updates:** the website compares itself with `version.txt` at start and every 30 minutes, and reloads once when it is an old saved copy. Raise the version in `package.json` with every release.
 
 **v0.7.0 mistake:** a trailing comment swallowed `renderer.setSize()`, so the live globe was drawn at 300x150 for a while. `crash` and `soft` now check the canvas size.
 

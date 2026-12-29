@@ -18,7 +18,7 @@ def eq(a, b, m): assert a == b, f'{m}: got {a!r}, wanted {b!r}'
 LOW = "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','true')"
 
 def desktop(b, errs):  # the main path: search, blend, chart, units, saved places
-    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate')
+    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate'); eq(pg.inner_text('#play'), 'Play 24 h', 'play button')
     expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
     pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_function('__wn.data?.checked')
     eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_have_count(0); expect(pg.locator('#body dl')).to_have_count(0); pg.click('text=Compare 7 forecasts'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_contain_text('Humidity'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_have_count(0); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 8, 'one blend row + 7 sources (one retired)')
@@ -62,9 +62,9 @@ def old(b, errs):  # a day later with the grid service down: colours are marked 
     pg = open_page(b, errs, LOW); pg.wait_for_function('__wn.grid'); pg.evaluate("localStorage.setItem('wn.calls','[]')"); pg.reload(); pg.evaluate(FAST); pg.wait_for_function('__wn.gridSaved')
     H = 36e5; at = pg.evaluate('__wn.grid.t0*1000'); mock.MODE = 'none'; ALLOWED.extend(['429', '503'])
     shift = lambda h: "(()=>{const N=Date.now.bind(Date),D=Date,o=%d-N();Date.now=()=>N()+o;window.Date=class extends D{constructor(...a){a.length?super(...a):super(N()+o)}}})()" % (at + h * H)
-    p2 = pg.context.new_page(); p2.set_default_timeout(45000); p2.add_init_script(shift(40)); p2.route(lambda u: u.startswith('http'), mock.handle); p2.goto(F); p2.wait_for_selector('body.ready'); p2.wait_for_function('__wn.grid')
-    expect(p2.locator('#gnote')).to_contain_text('Old data'); m = float(p2.get_attribute('#time', 'max')); assert 30 < m <= 31, m
-    p2.evaluate("(()=>{const e=document.querySelector('#time');e.value=47;e.dispatchEvent(new Event('change'))})()"); assert p2.evaluate('__wn.offset') <= 31
+    p2 = pg.context.new_page(); p2.set_default_timeout(45000); p2.add_init_script(shift(55)); p2.route(lambda u: u.startswith('http'), mock.handle); p2.goto(F); p2.wait_for_selector('body.ready'); p2.wait_for_function('__wn.grid')
+    expect(p2.locator('#gnote')).to_contain_text('Old data'); m = float(p2.get_attribute('#time', 'max')); assert 15 < m <= 16, m
+    p2.evaluate("(()=>{const e=document.querySelector('#time');e.value=47;e.dispatchEvent(new Event('change'))})()"); assert p2.evaluate('__wn.offset') <= 16
     expect(p2.locator('#live')).not_to_contain_text('All'); shot(p2, 'old.png')
     p3 = pg.context.new_page(); p3.set_default_timeout(45000); p3.add_init_script(shift(90)); p3.route(lambda u: u.startswith('http'), mock.handle); p3.goto(F); p3.wait_for_selector('body.ready'); p3.wait_for_timeout(2500); assert not p3.evaluate('!!__wn.grid'), 'a forecast that has run out must not be shown'
 
@@ -159,6 +159,8 @@ def peaks(b, errs):  # mountains appear when zooming in, open with the summit's 
     # the website build keeps the peaks in their own file
     h = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(type('Q', (http.server.SimpleHTTPRequestHandler,), dict(log_message=lambda *a: None)), directory=str(mock.ROOT / '_site'))); threading.Thread(target=h.serve_forever, daemon=True).start(); base = f'http://127.0.0.1:{h.server_port}/'
     p2 = b.new_page(); got = []; p2.on('request', lambda r: got.append(r.url)); p2.route(lambda u: u.startswith('http') and not u.startswith(base), mock.handle); p2.add_init_script(LOW); p2.goto(base); p2.wait_for_selector('body.ready'); p2.wait_for_timeout(1500); eq([u for u in got if 'peaks' in u], [], 'peaks file fetched too early')
+    # an old saved copy of the page replaces itself with the current version, once
+    p3 = b.new_page(); p3.route(lambda u: u.startswith('http') and not u.startswith(base), mock.handle); p3.route('**/version.txt*', lambda r: r.fulfill(status=200, body='99.0.0')); nav = []; p3.on('framenavigated', lambda f: nav.append(f.url)); p3.goto(base); p3.wait_for_timeout(5000); eq(len([u for u in nav if '#' not in u]), 2, f'reloads for a new version {nav}'); p3.close()
     p2.evaluate("__wn.flyTo(45.9,7.2,.05)"); p2.wait_for_selector('.lab.peak', state='attached', timeout=30000); eq(len([u for u in got if 'peaks.bin' in u]), 1, 'peaks file requests')
 
 ALL = dict(soft=soft, peaks=peaks, anchor=anchor, now=now, radar=radar, station=station, refill=refill, mouse=mouse, touch=touch, crash=crash, desktop=desktop, globe=globe, phone=phone, offline=offline, resume=resume, old=old)

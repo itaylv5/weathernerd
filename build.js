@@ -4,4 +4,4 @@ const R={DAY:b('assets/earth-day.jpg'),NIGHT:b(I+'earth-night.jpg'),CITIES:b('ci
 const page=r=>fs.readFileSync('src/page.html','utf8').replace(/@@(\w+)@@/g,(_,k)=>r[k]);
 // 1. one file that works by double-clicking it  2. the website, where the mountain peaks load only when needed
 const h=page(R);fs.writeFileSync('weathernerd.html',h);console.log((h.length/1e6).toFixed(1)+' MB, single file');
-const w=page({...R,PEAKS:''});fs.mkdirSync('_site',{recursive:true});fs.writeFileSync('_site/index.html',w);fs.copyFileSync('assets/peaks.gz','_site/peaks.bin');console.log((w.length/1e6).toFixed(1)+' MB, website');
+const w=page({...R,PEAKS:''});fs.mkdirSync('_site',{recursive:true});fs.writeFileSync('_site/index.html',w);fs.copyFileSync('assets/peaks.gz','_site/peaks.bin');fs.writeFileSync('_site/version.txt',require('./package.json').version);console.log((w.length/1e6).toFixed(1)+' MB, website');

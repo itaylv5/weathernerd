@@ -30,6 +30,8 @@ const fmtDate = (ms, o) => { const k = JSON.stringify(o); let f = FMT.get(k); if
 const clockAt = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const when = ms => new Date(ms).toDateString() === new Date().toDateString() ? clockAt(ms) : new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 setImperial(store.get('imperial', /^(en-US|en-LR|my)/.test(navigator.language)));
+// v0.7 switched people to Low power by itself; give the full look back once. The graphics levels below now handle failures.
+if (store.get('look', 0) < 9) { store.set('look', 9); store.set('low', null); store.set('gfx', 0); }
 // How the globe is drawn: 0 full, 1 light (plainest use of the graphics chip), 2 without the graphics chip at all.
 // Steps up by itself when the chip or its driver fails. Kept in the address too, so it survives even a hard crash.
 const asked = new URLSearchParams(location.search).get('g'), GFX = /^[012]$/.test(asked || '') ? +asked : store.get('gfx', 0); store.set('gfx', GFX);
@@ -112,7 +114,7 @@ async function bitmap(url, signal, opt) { const r = await fetch(url, { signal })
 /* ───────── scene ───────── */
 const canvas = $('globe');
 let renderer = null, soft = null;
-if (GFX < 2) try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !GFX && !low && devicePixelRatio < 1.25, powerPreference: GFX ? 'low-power' : 'default', failIfMajorPerformanceCaveat: false }); } catch { }
+if (GFX < 2) try { renderer = new THREE.WebGLRenderer({ canvas, antialias: !GFX && !low, powerPreference: GFX ? 'low-power' : 'default', failIfMajorPerformanceCaveat: false }); } catch { }
 if (!renderer) { // no chip: same scene and camera, drawn by the processor
   const cv = document.createElement('canvas'); cv.id = 'flat'; canvas.before(cv); soft = { cv, ctx: cv.getContext('2d', { alpha: false, willReadFrequently: true }), small: document.createElement('canvas'), day: null, field: null, radar: null, seg: null };
   const nil = () => { }; renderer = { capabilities: { getMaxAnisotropy: () => 1, maxTextureSize: 4096 }, info: { memory: {} }, getContext: () => null, setClearColor: nil, initTexture: nil, setRenderTarget: nil, setPixelRatio: nil, getPixelRatio: () => 1, setSize(w, h) { cv.width = w; cv.height = h; }, render: (sc, c) => { if (c === cam) drawSoft(); } };
@@ -128,7 +130,7 @@ canvas.addEventListener('webglcontextlost', () => {
 });
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(40, 1, .01, 20);
-const maxAni = Math.min(GFX ? 1 : 4, renderer.capabilities.getMaxAnisotropy());
+const maxAni = Math.min(GFX ? 1 : 8, renderer.capabilities.getMaxAnisotropy());
 const sun = { value: new THREE.Vector3(1, 0, 0) };
 const tex = t => { t.colorSpace = THREE.NoColorSpace; t.anisotropy = maxAni; t.wrapS = THREE.RepeatWrapping; return t; };
 const blank = () => { const c = document.createElement('canvas'); c.width = 2; c.height = 1; return tex(new THREE.CanvasTexture(c)); };
@@ -363,8 +365,8 @@ async function loadGrid() {
 }
 const gridHour = () => hoursIn(grid) + offset;
 const gridLive = () => !!grid && hoursLeft(grid) >= 0; // false once the whole grid is in the past
-const maxOff = () => gridLive() ? clamp(Math.floor(hoursLeft(grid) * 10) / 10, 1, 47) : 47;
-function limitTime() { const m = maxOff(); $('time').max = m; $('play').textContent = playing ? 'Pause' : `Play ${Math.round(m + (m >= 47 ? 1 : 0))} h`; if (offset > m) setOffset(m); }
+const AHEAD = 24, maxOff = () => gridLive() ? clamp(Math.floor(hoursLeft(grid) * 10) / 10, 1, AHEAD) : AHEAD; // the slider covers 24 hours, or less when the data ends sooner
+function limitTime() { const m = maxOff(); $('time').max = m; $('play').textContent = playing ? 'Pause' : `Play ${Math.round(m)} h`; if (offset > m) setOffset(m); }
 
 /* ───────── colour layers (computed on the GPU) ───────── */
 const hex = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
@@ -976,7 +978,7 @@ function resize() {
 addEventListener('resize', resize);
 let last = 0, prevRaf = 0, avg = 16, slow = 0, active = performance.now(), pv = '', draws = 0;
 for (const t of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(t, () => { const idle = performance.now() - active > IDLE; active = performance.now(); if (idle) invalidate(); }, { passive: true, capture: true });
-const IDLE = 6e4; // moving wind rests after a minute without input
+const IDLE = 3 * 6e4; // moving wind rests after three minutes without input
 function watchSpeed(now) {
   const d = now - prevRaf; prevRaf = now; if (d > 400 || d <= 0) return; avg = avg * .94 + d * .06; slow = avg > 40 ? slow + d : 0;
   if (slow > 2500 && tier < TIERS.length - 1) { tier++; box.note('lowered quality to ' + tier); slow = 0; avg = 16; resize(); if (tier === 3 && !low) toast('This computer is struggling a bit. Low power, under Layers and events, will help.'); }
@@ -1011,6 +1013,13 @@ const clock = () => { $('clock').textContent = new Date().toLocaleTimeString([],
 document.addEventListener('visibilitychange', () => { box.hide(document.hidden); if (!document.hidden) { prevRaf = last = 0; clock(); tick(); renderFeeds(); invalidate(); } });
 addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0; tilePause = 0; loadGrid(); tick(); });
 
+// Browsers may keep showing a saved copy of the page. Ask which version is current and, if this one is old, load that.
+async function freshen(start) {
+  if (!location.protocol.startsWith('http')) return;
+  try { const v = (await (await fetch('version.txt?' + Date.now(), { cache: 'no-store' })).text()).trim(); if (!/^\d+\.\d+\.\d+$/.test(v) || v === VERSION || sessionStorage.getItem('wn.tried') === v) return; if (!start && (sel || Date.now() - box.me.start < 6e5)) return; sessionStorage.setItem('wn.tried', v); restart(GFX); } catch { }
+}
+freshen(true);
+
 (async () => {
   const m = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+)$/); // read before a quick click can change it
   booted = true; unitBtn(); renderLegend(); renderKinds(); renderSaved(); renderNow(); setOffset(0); clock(); resize();
@@ -1018,7 +1027,7 @@ addEventListener('online', () => { for (const j of jobs) j[2] = 0; gridTries = 0
   document.body.classList.add('ready'); relabel();
   const cities = loadCities(); loadBase('texnight', baseU.night).catch(e => box.error(e.message)); setTimeout(addBorders, 30);
   loadGrid(); loadQuakes(); loadEonet(); loadGdacs(); loadAlerts(); loadRadar(); loadAurora(); restoreSaved().then(loadSaved);
-  every(clock, 5e3); every(loadQuakes, 6e4); every(loadEonet, 15 * 6e4); every(loadGdacs, 10 * 6e4); every(loadAlerts, 2 * 6e4); every(() => loadRadar(), 5 * 6e4); every(loadAurora, 10 * 6e4); every(loadSaved, 15 * 6e4);
+  every(clock, 5e3); every(() => freshen(false), 30 * 6e4); every(loadQuakes, 6e4); every(loadEonet, 15 * 6e4); every(loadGdacs, 10 * 6e4); every(loadAlerts, 2 * 6e4); every(() => loadRadar(), 5 * 6e4); every(loadAurora, 10 * 6e4); every(loadSaved, 15 * 6e4);
   every(() => sel && !data?.fail && loadPoint(), 10 * 6e4);
   every(() => { limitTime(); renderFeeds(); renderNow(); if (sel && !offset) renderPanel(); drawField(); relabel(); }, 6e4); // keep "now" and data ages true
   every(() => { extremes(); if (!gridBusy && (!grid?.full || Date.now() - grid.at > 3 * 36e5) && !gridTries) loadGrid(); }, 5 * 6e4);
