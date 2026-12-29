@@ -18,7 +18,7 @@ def eq(a, b, m): assert a == b, f'{m}: got {a!r}, wanted {b!r}'
 LOW = "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','true')"
 
 def desktop(b, errs):  # the main path: search, blend, chart, units, saved places
-    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate'); eq(pg.inner_text('#play'), 'Play 24 h', 'play button')
+    pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid"); expect(pg.locator('#gnote')).to_contain_text('approximate'); eq(pg.locator('#time, #play').count(), 0, 'the time slider is gone')
     expect(pg.locator('#kinds')).to_be_hidden(); shot(pg, 'first.png')
     pg.fill('#q', 'oymyak'); expect(pg.locator('#results')).to_contain_text('pop. 800'); pg.keyboard.press('Enter'); pg.wait_for_function('__wn.data?.checked')
     eq(pg.inner_text('#body h1'), 'Oymyakon', 'title'); expect(pg.locator('.cmp')).to_have_count(0); expect(pg.locator('#body dl')).to_have_count(0); pg.click('text=Compare 7 forecasts'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_contain_text('Humidity'); pg.click('text=More details'); expect(pg.locator('#body dl')).to_have_count(0); rows = pg.locator('.cmp tbody tr'); eq(rows.count(), 8, 'one blend row + 7 sources (one retired)')
@@ -26,10 +26,10 @@ def desktop(b, errs):  # the main path: search, blend, chart, units, saved place
     assert 'far' in (pg.locator('.cmp tr', has_text='NOAA').locator('td').first.get_attribute('class') or ''), 'outlier is flagged'
     pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; x = lambda f: b0['x'] + b0['width'] * f
     pg.mouse.move(x(.05), y); pg.mouse.down(); pg.mouse.move(x(.3), y, steps=4); pg.mouse.move(x(.5), y, steps=4); pg.mouse.up(); pg.wait_for_timeout(300)
-    off = pg.evaluate('__wn.offset'); assert 10 < off < 12.6, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#tlabel')).to_contain_text('your time')
+    off = pg.evaluate('__wn.offset'); assert 10 < off < 12.6, off; expect(pg.locator('.when')).to_contain_text('Forecast for'); expect(pg.locator('#gnote')).to_contain_text('Colors for +'); pg.click('#backnow'); eq(pg.evaluate('__wn.offset'), 0, 'back to now'); expect(pg.locator('.when')).to_contain_text('Now'); pg.wait_for_timeout(400); pg.locator('.chart').scroll_into_view_if_needed(); b0 = pg.locator('.chart').bounding_box(); y = b0['y'] + 60; pg.mouse.move(x(.05), y); pg.mouse.down(); pg.mouse.move(x(.5), y, steps=4); pg.mouse.up(); pg.wait_for_timeout(300); assert pg.evaluate('__wn.offset') > 8
     expect(pg.locator('.lab.city b')).to_have_count(0, timeout=5000)
     pg.click('#save'); expect(pg.locator('#saved')).to_contain_text('Oymyakon'); pg.click('#units'); expect(pg.locator('.hero strong')).to_contain_text('°C'); pg.keyboard.press('Escape'); expect(pg.locator('#panel')).to_be_hidden()
-    pg.click('#nowb'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_function('__wn.data?.checked'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
+    eq(pg.evaluate('__wn.offset'), 0, 'closing the place returns to now'); pg.reload(); pg.wait_for_selector('body.ready'); pg.click('#saved button'); pg.wait_for_function('__wn.data?.checked'); eq(pg.inner_text('#save'), 'Saved ✓', 'saved survives reload'); shot(pg, 'panel.png')
 
 def globe(b, errs):  # layers, events, smooth zoom, satellite, clicking the map; idle means no redraws
     pg = open_page(b, errs, LOW); pg.wait_for_function("__wn.grid && document.querySelectorAll('.lab.city').length>3")
@@ -63,8 +63,7 @@ def old(b, errs):  # a day later with the grid service down: colours are marked 
     H = 36e5; at = pg.evaluate('__wn.grid.t0*1000'); mock.MODE = 'none'; ALLOWED.extend(['429', '503'])
     shift = lambda h: "(()=>{const N=Date.now.bind(Date),D=Date,o=%d-N();Date.now=()=>N()+o;window.Date=class extends D{constructor(...a){a.length?super(...a):super(N()+o)}}})()" % (at + h * H)
     p2 = pg.context.new_page(); p2.set_default_timeout(45000); p2.add_init_script(shift(55)); p2.route(lambda u: u.startswith('http'), mock.handle); p2.goto(F); p2.wait_for_selector('body.ready'); p2.wait_for_function('__wn.grid')
-    expect(p2.locator('#gnote')).to_contain_text('Old data'); m = float(p2.get_attribute('#time', 'max')); assert 15 < m <= 16, m
-    p2.evaluate("(()=>{const e=document.querySelector('#time');e.value=47;e.dispatchEvent(new Event('change'))})()"); assert p2.evaluate('__wn.offset') <= 16
+    expect(p2.locator('#gnote')).to_contain_text('Old data'); p2.evaluate('__wn.setOffset(47)'); m = p2.evaluate('__wn.offset'); assert 15 < m <= 16, m
     expect(p2.locator('#live')).not_to_contain_text('All'); shot(p2, 'old.png')
     p3 = pg.context.new_page(); p3.set_default_timeout(45000); p3.add_init_script(shift(90)); p3.route(lambda u: u.startswith('http'), mock.handle); p3.goto(F); p3.wait_for_selector('body.ready'); p3.wait_for_timeout(2500); assert not p3.evaluate('!!__wn.grid'), 'a forecast that has run out must not be shown'
 

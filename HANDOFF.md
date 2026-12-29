@@ -4,7 +4,7 @@ Updated 2026-12-29 (v0.8.1). Live at https://itaylv5.github.io/weathernerd/ (eve
 
 ## 1. App overview
 
-- Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (the globe's slider covers the same 24 h), a ~10 day outlook and secondary stats. Save places for quick access.
+- Live 3D Earth. Click or search any point for current conditions, a draggable 24 h chart (dragging it also moves the globe's colours; there is no separate time slider, the owner had it removed in v0.9), a ~10 day outlook and secondary stats. Save places for quick access.
 - **Every place forecast is a blend:** half Open-Meteo's "best match" (the best local model), half the average of six global models (ECMWF 9 km, NOAA, DWD, Canada, Météo-France, UK Met Office) and MET Norway. Real readings from nearby airport stations then nudge the next few hours. The panel lists what each source says.
 - A short list of natural events and interesting weather. Global layers, wind, radar, aurora, satellite and event markers as in v0.1. Fires, volcanoes and "other" start switched off so the first screen is calmer.
 - For the owner's personal use. "Not dumb": a real tool, not a toy. The name is **weathernerd**, all lowercase.
@@ -80,7 +80,7 @@ There is no dev server, watch mode, linter or type checker.
 - Stations (`stations.js`): up to three within 50 km and 150 m of height, reading under 90 min old. On neighbours held out from the correction it cut the error 9% now, 4% at +3 h, about 0 after 9 h. `assets/stations.json` is built by `tools/make-stations.py`. Source: Iowa Environmental Mesonet; one small request per station.
 - Rain, snow and gusts are stamped at the END of their hour. MET Norway is shifted to match.
 - Every feed stores when its data was made. `SHELF` in `main.js` says how long that counts as current; after that it is shown as old. Radar disappears after 2 h, aurora after 3 h.
-- The time slider ends where the global forecast ends. If the whole grid is in the past, the colours are removed.
+- Dragging the chart moves the globe only as far as the global forecast reaches. If the whole grid is in the past, the colours are removed.
 - City-label temperatures are for now only, so they are hidden at other times and after 90 minutes.
 
 **Speed**
@@ -110,7 +110,7 @@ There is no dev server, watch mode, linter or type checker.
 
 **Look (v0.8.1):** level 0 is meant to look exactly like v0.6.1 (antialiasing, moving wind); the owner asked for that look back after v0.7. Don't trade it away for speed.
 
-**Address:** the owner wants an address without their username. `weathernerd` on GitHub belongs to someone else, so `weathernerd.github.io` is impossible. `vercel.json` is ready for importing this repository into Vercel under the project name `weathernerd`; GitHub Pages keeps working alongside.
+**Address:** the owner wants an address without their username. `weathernerd` on GitHub belongs to someone else, so `weathernerd.github.io` is impossible. The site is also on Vercel (project `weathernerd-live`, https://weathernerd-live-five.vercel.app/), which builds every push using `vercel.json`. GitHub Pages keeps working alongside.
 
 **Updates:** the website compares itself with `version.txt` at start and every 30 minutes, and reloads once when it is an old saved copy. Raise the version in `package.json` with every release.
 

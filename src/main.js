@@ -365,8 +365,8 @@ async function loadGrid() {
 }
 const gridHour = () => hoursIn(grid) + offset;
 const gridLive = () => !!grid && hoursLeft(grid) >= 0; // false once the whole grid is in the past
-const AHEAD = 24, maxOff = () => gridLive() ? clamp(Math.floor(hoursLeft(grid) * 10) / 10, 1, AHEAD) : AHEAD; // the slider covers 24 hours, or less when the data ends sooner
-function limitTime() { const m = maxOff(); $('time').max = m; $('play').textContent = playing ? 'Pause' : `Play ${Math.round(m)} h`; if (offset > m) setOffset(m); }
+const AHEAD = 24, maxOff = () => gridLive() ? clamp(Math.floor(hoursLeft(grid) * 10) / 10, 1, AHEAD) : AHEAD; // the chart covers 24 hours; the globe follows it, unless its own data ends sooner
+function limitTime() { const m = maxOff(); if (offset > m) setOffset(m); }
 
 /* ───────── colour layers (computed on the GPU) ───────── */
 const hex = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
@@ -430,7 +430,7 @@ function note() {
   const n = $('gnote'), L = LAYERS[layer]; n.hidden = !L.key; if (!L.key) return;
   const old = grid && Date.now() - grid.at > 4 * 36e5; n.className = old || (grid && !gridLive()) ? 'warn' : '';
   n.textContent = !grid ? (feeds['Global forecast']?.state === 'bad' ? `No global colors right now: ${feeds['Global forecast'].msg}.` : 'Global colors are loading.') : !gridLive() ? `Global colors hidden: the last forecast, from ${when(grid.at)}, has run out.`
-    : `Colors are approximate (one point every ~900 km). ${old ? `Old data, from ${when(grid.at)}.` : 'Click a place for its own forecast.'}`;
+    : `${offset ? `Colors for +${Math.round(offset)} h. ` : ''}Colors are approximate (one point every ~900 km). ${old ? `Old data, from ${when(grid.at)}.` : 'Click a place for its own forecast.'}`;
 }
 function renderLegend() {
   const L = LAYERS[layer]; $('legend').hidden = !L.key; if (!L.key) return; const l = lut(L), st = [];
@@ -827,6 +827,7 @@ function notes(D, i, x) {
 }
 const opened = store.get('opened', {}); // which panel sections the user has open; closed ones are not built at all
 $('body').addEventListener('click', e => {
+  if (e.target.id === 'backnow') return setOffset(0);
   const m = e.target.closest('summary'), k = m?.parentNode.dataset.d; if (!k) return; e.preventDefault();
   opened[k] = !opened[k]; store.set('opened', opened); renderPanel(); $('body').querySelector(`[data-d=${k}] summary`)?.focus();
 });
@@ -879,7 +880,7 @@ function renderPanel() {
   const ne = natural().map(q => [km(s.lat, s.lon, q.lat, q.lon), q]).sort((m, n) => m[0] - n[0])[0]; if (ne) a('Nearest natural event', esc(ne[1].cat || (KIND[ne[1].kind] || KIND.other)[0]), `${esc(ne[1].title)}, ${Dist(ne[0])} away`);
   const N = notes(D, i, x), W0 = x.wind_direction_10m, days = D.d.time.length - di;
   const old = age > 60 * 6e4 || D.missed ? `<p class="warn">${age > 60 * 6e4 ? 'Old forecast' : 'Couldn’t refresh'}: loaded ${when(D.at)}.</p>` : '';
-  paint([head + evH + old, `<p class="when">${offset ? 'Forecast for' : 'Now,'} ${lt(now, D.off, { weekday: 'short', ...hm })} <span>${esc(D.tz)}</span></p>
+  paint([head + evH + old, `<p class="when">${offset ? 'Forecast for' : 'Now,'} ${lt(now, D.off, { weekday: 'short', ...hm })} <span>${esc(D.tz)}</span>${offset ? ' <button class="btn" id="backnow">Back to now</button>' : ''}</p>
   <div class="hero">${icon(x.weather_code, x.is_day, 76)}<div><strong>${T(x.temperature_2m)}</strong><span>${WMO[x.weather_code] || ''}</span><span class="mute">Feels like ${T(x.apparent_temperature)}</span></div></div>
   <div class="windrow"><svg viewBox="-50 -50 100 100" width="92" height="92" role="img" aria-label="${ok(W0) ? `Wind from ${compass(W0)}` : 'Wind direction unknown'}"><circle r="38" fill="none" stroke="#3b6d73" stroke-width="2"/>${[...Array(24)].map((_, k) => `<path d="M0-38V${k % 6 ? -34 : -30}" stroke="#7fa9a8" transform="rotate(${k * 15})"/>`).join('')}<text y="-41" text-anchor="middle">N</text>${ok(W0) ? `<g transform="rotate(${W0 + 180})"><path d="M0-27L9 16 0 9-9 16z" fill="#ff6fae"/></g>` : ''}</svg><div><b>${W(x.wind_speed_10m)}</b>${ok(W0) ? ` from the ${compass(W0)}` : ''}<br><span class="mute">${ok(x.wind_gusts_10m) ? `Gusts ${W(x.wind_gusts_10m)}. ` : ''}${beaufort(x.wind_speed_10m)}.</span></div></div>
 ${ok(s.elev) ? '<p class="obs">Forecast for the summit’s height. Winds up there are often stronger than shown.</p>' : ''}${D.near && !offset ? `<p class="obs"><b>${T(D.near.temp)}</b> measured at ${esc(nice(D.near.name))}, ${Dist(D.near.km)} away, ${ago(D.near.t * 1e3)}</p>` : ''}`, `${N.length ? `<ul class="notes">${N.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
@@ -904,7 +905,7 @@ const cursorAt = () => `translate(${chartBox ? clamp(chartBox.X((Date.now() / 1e
 const moveCursor = () => { const c = sel && $('body').querySelector('.cursor'); if (!c || !chartBox) return; c.setAttribute('transform', cursorAt()); c.style.display = Date.now() / 1e3 + offset * 3600 > chartBox.end + 60 ? 'none' : ''; }; // hidden when the slider is past the chart
 { // drag the chart to move through time
   const b = $('body'); let held = false;
-  const at = e => { const c = b.querySelector('.chart'); if (!c || !chartBox) return; const r = c.getBoundingClientRect(), hr = ((e.clientX - r.left) / r.width * chartBox.w - 6) / (chartBox.w - 12) * 24, o = (chartBox.start + hr * 3600 - Date.now() / 1e3) / 3600; stop(); setOffset(clamp(o, 0, Math.min(maxOff(), (chartBox.end - Date.now() / 1e3) / 3600)), true); };
+  const at = e => { const c = b.querySelector('.chart'); if (!c || !chartBox) return; const r = c.getBoundingClientRect(), hr = ((e.clientX - r.left) / r.width * chartBox.w - 6) / (chartBox.w - 12) * 24, o = (chartBox.start + hr * 3600 - Date.now() / 1e3) / 3600; setOffset(clamp(o, 0, Math.min(maxOff(), (chartBox.end - Date.now() / 1e3) / 3600)), true); };
   let touch = null; // where a finger landed; it becomes a drag only once it moves sideways
   const take = e => { held = true; try { b.setPointerCapture(e.pointerId); } catch { } at(e); };
   b.addEventListener('pointerdown', e => { if (!e.target.closest('.chart') || e.button) return; if (e.pointerType === 'touch') touch = [e.clientX, e.clientY]; else { e.preventDefault(); take(e); } });
@@ -919,7 +920,7 @@ function week(D, di) {
 }
 $('panel').addEventListener('scroll', () => $('panel').classList.toggle('scrolled', $('panel').scrollTop > 36), { passive: true });
 $('save').onclick = () => { if (sel) { toggleSaved(sel); renderPanel(); toast(isSaved(sel) ? `${sel.title} saved` : `${sel.title} removed`); } };
-$('close').onclick = () => { sel = null; aside = false; reqN++; leave?.abort(); chartBox = null; document.body.classList.remove('open'); $('panel').hidden = true; relabel(); try { history.replaceState(null, '', location.pathname + location.search); } catch { } canvas.focus(); };
+$('close').onclick = () => { if (offset) setOffset(0); sel = null; aside = false; reqN++; leave?.abort(); chartBox = null; document.body.classList.remove('open'); $('panel').hidden = true; relabel(); try { history.replaceState(null, '', location.pathname + location.search); } catch { } canvas.focus(); };
 addEventListener('keydown', e => { if (e.key === 'Escape' && sel && e.target !== $('q')) $('close').click(); });
 
 /* ───────── search ───────── */
@@ -945,20 +946,15 @@ $('q').onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.
 $('results').onpointerdown = e => { const l = e.target.closest('[data-i]'); if (l) { e.preventDefault(); go(res[l.dataset.i]); } };
 
 /* ───────── time, units, chrome ───────── */
-let offset = 0, playing = 0, tq = 0, panelAt = 0, panelT = 0;
+let offset = 0, tq = 0, panelAt = 0, panelT = 0;
 function setOffset(v, soft) {
-  v = clamp(v, 0, maxOff()); if (v < .5 && !playing) v = 0; const was = offset; offset = v; $('time').value = v;
-  $('tlabel').innerHTML = v ? `+${Math.round(v)} h <small>${esc(fmtDate(Date.now() + v * 36e5, { weekday: 'short', hour: 'numeric' }))} your time</small>` : 'Now';
-  $('nowb').hidden = !v; if (!v !== !was) relabel();
+  v = clamp(v, 0, maxOff()); if (v < .5) v = 0; const was = offset; offset = v;
+  if (!v !== !was) relabel();
   moveCursor();
   cancelAnimationFrame(tq); tq = requestAnimationFrame(drawField);
   clearTimeout(panelT); const full = () => { if (sel) renderPanel(); };
   if (!soft) { full(); extremes(); } else if (sel) { const w = 90 - (performance.now() - panelAt); w <= 0 ? full() : panelT = setTimeout(full, w); }
 }
-$('time').oninput = e => { stop(); setOffset(+e.target.value, true); }; $('time').onchange = e => setOffset(+e.target.value);
-function stop() { playing = 0; limitTime(); }
-$('play').onclick = () => { if (playing) { stop(); setOffset(Math.round(offset)); } else if (gridLive()) { if (offset >= maxOff() - .5) setOffset(0, true); playing = 1; box.note('play'); limitTime(); invalidate(); } else toast('The global forecast is still loading'); };
-$('nowb').onclick = () => { stop(); setOffset(0); };
 function unitBtn() { $('units').textContent = imperial ? '°F, mph' : '°C, km/h'; $('units').setAttribute('aria-label', `Units: ${imperial ? 'imperial' : 'metric'}. Switch.`); }
 $('units').onclick = () => { setImperial(!imperial); store.set('imperial', imperial); unitBtn(); renderLegend(); renderPanel(); extremes(); renderSaved(); relabel(); };
 $('menu').onclick = () => $('side').classList.toggle('show');
@@ -986,19 +982,18 @@ function watchSpeed(now) {
 let camBusy = false;
 function frame(now) {
   raf = 0; if (document.hidden || glLost) return; watchSpeed(now);
-  const moving = camBusy || fly || zt || ptrs.size || spin[0] || spin[1] || playing || fieldFade < 1;
+  const moving = camBusy || fly || zt || ptrs.size || spin[0] || spin[1] || fieldFade < 1;
   const ambient = !low && now - active < IDLE && (windShows() || pulses);
   if (!moving && !ambient && !dirty) { prevRaf = 0; last = 0; return; } // nothing to do: stop until something calls invalidate()
   raf = requestAnimationFrame(frame); rafAt = performance.now();
   if (now - last < 1000 / (moving && !low ? 60 : 30) - 3) return; // frame rate cap: 60 while moving, 30 otherwise
   const dt = last ? Math.min(.1, (now - last) / 1e3) : .016; last = now; dirty = false; draws++;
-  if (playing) { const m = maxOff(); setOffset(offset + dt * 5 > m ? 0 : offset + dt * 5, true); }
   camBusy = moveCamera(dt); if (fieldFade < 1) fieldFade = Math.min(1, fieldFade + dt * 4);
   const k = `${view.lat.toFixed(4)},${view.lon.toFixed(4)},${view.alt.toFixed(5)},${shift.toFixed(1)}`, changed = k !== pv;
   if (changed) { pv = k; labelsDirty = tileWant = true; clearTimeout(viewDirty); viewDirty = setTimeout(() => store.set('view', view), 800); }
   sun.value.copy(sunAt(Date.now() + offset * 36e5));
-  fieldM.u.op.value = lerp(.2, .7, clamp((view.alt - .05) / .5, 0, 1)) * fieldFade;
-  radarM.u.op.value = lerp(.4, 1, clamp((view.alt - .06) / .5, 0, 1)); radarM.visible = radarWanted() && !offset && recent(radarM, 2);
+  fieldM.u.op.value = lerp(.52, .7, clamp((view.alt - .05) / .5, 0, 1)) * fieldFade;
+  radarM.u.op.value = lerp(.75, 1, clamp((view.alt - .06) / .5, 0, 1)); radarM.visible = radarWanted() && !offset && recent(radarM, 2);
   auroraM.u.op.value = .72 * clamp((view.alt - .35) / .7, 0, 1); auroraM.visible = on.aurora && !offset && recent(auroraM, 3) && view.alt > .36; halo.visible = view.alt > .25;
   evTime.value = now / 1e3; stepWind(dt); drawPeaks();
   if (updateTiles(now, dt)) dirty = true; if (updateLabels(now, changed)) dirty = true;
@@ -1052,4 +1047,4 @@ $('crashx').onclick = () => { $('crash').hidden = true; $('crashc').textContent 
   if (dead) { const g = Math.min(2, (dead.info?.level ?? 0) + 1); if (g > GFX) { leaving = true; await putGrid('dead', dead); box.bye(); return restart(g); } showReport(dead); }
 })();
 $('chip').hidden = !noChip || GFX > 0;
-window.__wn = { box, aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, peakCount, get peaks() { return PK; }, GFX, get soft() { return soft; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
+window.__wn = { box, setOffset, aim, groundAt, place, view, flyTo, openPoint, get grid() { return grid; }, tiles, feeds, get draws() { return draws; }, get gridSaved() { return gridSaved; }, get radar() { return radarM.visible; }, peakCount, get peaks() { return PK; }, GFX, get soft() { return soft; }, get tier() { return tier; }, get offset() { return offset; }, renderer, FIELD, get data() { return data; } };
