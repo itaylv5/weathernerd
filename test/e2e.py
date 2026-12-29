@@ -70,11 +70,21 @@ def old(b, errs):  # a day later with the grid service down: colours are marked 
 
 def crash(b, errs):  # the browser takes the graphics away, then the tab dies: the page recovers and starts lighter
     ALLOWED.append('does not belong to this context')  # three.js tidying up objects of the lost context
-    pg = open_page(b, errs); pg.wait_for_function('__wn.grid'); pg.evaluate("__wn.flyTo(40,-100,.3)"); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.mesh)')
+    pg = open_page(b, errs, "localStorage.getItem('wn.low')??localStorage.setItem('wn.low','false')"); pg.wait_for_function('__wn.grid'); pg.evaluate("__wn.flyTo(40,-100,.3)"); pg.wait_for_function('[...__wn.tiles.values()].some(t=>t.mesh)')
     pg.evaluate("(()=>{window.x=__wn.renderer.getContext().getExtension('WEBGL_lose_context');x.loseContext()})()"); expect(pg.locator('#toast')).to_contain_text('save memory'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'low power')
     pg.wait_for_timeout(500); n = pg.evaluate('__wn.draws'); pg.evaluate('x.restoreContext()'); pg.wait_for_function(f'__wn.draws>{n}+3 && [...__wn.tiles.values()].some(t=>t.mesh)'); shot(pg, 'restored.png')
     pg.evaluate("localStorage['wn.low']='false'"); pg.reload(); pg.wait_for_selector('body.ready'); eq(pg.evaluate("localStorage['wn.low']"), 'false', 'an ordinary reload is not a crash')
-    pg.evaluate("addEventListener('pagehide',()=>sessionStorage.setItem('wn.open','1'))"); pg.reload(); expect(pg.locator('#toast')).to_contain_text('closed unexpectedly'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'starts light after a crash')
+    c = pg.context; pg.evaluate("__wn.openPoint(10,10)"); pg.wait_for_timeout(9000); pg.on('crash', lambda *_: None)  # long enough for two notes to reach the disk
+    import os, signal, psutil  # kill the tab's process outright, like a real crash
+    for q in psutil.Process().children(recursive=True):
+        try:
+            if '--type=renderer' in ' '.join(q.cmdline()): os.kill(q.pid, signal.SIGKILL)
+        except psutil.Error: pass
+    try: pg.wait_for_timeout(500)
+    except Exception: pass
+    pg = c.new_page(); pg.set_default_timeout(45000); pg.add_init_script("(()=>{const n=Date.now.bind(Date);Date.now=()=>n()+200000})()"); pg.route(lambda u: u.startswith('http'), mock.handle); pg.goto(F); pg.wait_for_selector('body.ready')
+    expect(pg.locator('#crash')).to_contain_text('stopped unexpectedly'); eq(pg.evaluate("localStorage['wn.low']"), 'true', 'starts light after a crash'); rep = pg.input_value('#crashr'); assert 'opened a place' in rep and 'frames drawn' in rep, rep; pg.click('#crashx'); shot(pg, 'after-crash.png')
+    pg.reload(); pg.wait_for_selector('body.ready'); expect(pg.locator('#crash')).to_be_hidden(); pg.locator('#live').click(); pg.click('#rep'); assert 'browser:' in pg.input_value('#crashr'); shot(pg, 'report.png')
 
 LABEL = "(()=>{for(const e of document.querySelectorAll('.lab.city span')){const b=e.getBoundingClientRect();if(b.left>%d&&b.right<%d&&b.top>%d&&b.bottom<%d)return [b.left+b.width/2,b.top+b.height/2,e.firstChild.textContent.trim()]}})()"
 def mouse(b, errs):  # city names must not block the globe: scroll, drag and click on them

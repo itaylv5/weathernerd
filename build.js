@@ -1,4 +1,4 @@
-const fs=require('fs');require('esbuild').buildSync({entryPoints:['src/main.js'],bundle:true,minify:true,format:'iife',outfile:'out.js',target:'es2022',loader:{'.json':'json'}});
+const fs=require('fs');require('esbuild').buildSync({entryPoints:['src/main.js'],bundle:true,minify:true,format:'iife',outfile:'out.js',target:'es2022',define:{VERSION:JSON.stringify(require('./package.json').version)},loader:{'.json':'json'}});
 const b=f=>fs.readFileSync(f).toString('base64'),I='node_modules/three-globe/example/img/';
 const R={DAY:b('assets/earth-day.jpg'),NIGHT:b(I+'earth-night.jpg'),CITIES:b('cities.gz'),PEAKS:b('assets/peaks.gz'),JS:fs.readFileSync('out.js','utf8').replace(/<\/script/gi,'<\\/script')};
 const page=r=>fs.readFileSync('src/page.html','utf8').replace(/@@(\w+)@@/g,(_,k)=>r[k]);

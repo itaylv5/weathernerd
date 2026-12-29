@@ -5,7 +5,7 @@ A live 3D Earth. Click or search anywhere for a forecast blended from up to eigh
 ```bash
 npm install
 npm run build   # makes weathernerd.html: open it in a browser
-npm test        # needs: pip install playwright pillow && playwright install chromium
+npm test        # needs: pip install playwright pillow psutil && playwright install chromium
 ```
 
 Every push to `main` is unit tested, built and published to GitHub Pages. Turn that on once under Settings > Pages > Source: GitHub Actions.

@@ -6,6 +6,7 @@ import { JOBS, HALF, HRS, NX, NY, LAST, newRaw, applyBatch, fillGrid, halfDone, 
 import { reshapeMet, symbolCode } from '../src/metno.js';
 import { center, direction, commonest, blend, opinions, splitModels, BV, MODELS } from '../src/consensus.js';
 import { makeBudget, retryDelay } from '../src/budget.js';
+import { makeBox, report } from '../src/blackbox.js';
 import { parseAlerts, parseGdacs, pickNatural, extra } from '../src/happening.js';
 import { nearby, nice, reading, correction, applyShift } from '../src/stations.js';
 
@@ -105,4 +106,14 @@ test('US alerts: group, order, ignore ended and test messages', () => {
   const now = Date.now(), t = h => new Date(now + h * 36e5).toISOString(), a = (event, o = {}, geometry = null) => ({ geometry, properties: { event, areaDesc: 'A', status: 'Actual', messageType: 'Alert', expires: t(1), ends: null, sent: t(0), ...o } });
   const box = { type: 'Polygon', coordinates: [[[-90, 30], [-88, 30], [-88, 32], [-90, 32]]] }, r = parseAlerts({ features: [a('Tornado Warning', {}, box), a('Tornado Warning', {}, box), a('Tsunami Warning'), a('Tsunami Watch', { status: 'Test' }), a('Tsunami Advisory', { expires: t(-1) }), a('Flood Watch')] }, now);
   assert.deepEqual(r.map(x => [x.event, x.n, x.tsunami]), [['Tsunami Warning', 1, true], ['Tornado Warning', 2, false]]); near(r[1].lat, 31); near(r[1].lon, -89);
+});
+
+test('flight recorder: tells a crash from a goodbye', () => {
+  let t = 1e12; const D = new Map(), disk = { put: (id, b) => D.set(id, JSON.parse(JSON.stringify(b))), del: id => D.delete(id) }, tab = () => { let v = null; return { get: () => v, set: x => { v = x; } }; };
+  const start = (s, reload = false) => { const b = makeBox(s, disk, () => t); b.dead = b.recover([...D.values()], reload); return b; };
+  const s = tab(), a = start(s); assert.equal(a.dead, null); a.note('x'); a.note('x'); t += 5000; a.note('y'); a.error('boom'); a.me.info = { zoom: 1 }; a.save();
+  const b = start(s, true); assert.deepEqual(b.dead.log, [[0, 'x', 2], [5, 'y']]); const r = report(b.dead, { version: '1' }); assert.match(r, /boom/); assert.match(r, /ran for: 5 s/); assert.match(r, /x x2/);
+  b.bye(); b.hide(true); assert.equal(D.size, 0, 'nothing is written after a goodbye'); const c = start(s, true); assert.equal(c.dead, null, 'a normal reload'); c.bye();
+  const d = start(tab()); t += 60000; const e = start(tab()); assert.equal(e.dead, null, 'another open tab'); e.bye(); t += 200000; const f = start(tab()); assert.ok(f.dead, 'the whole browser went'); f.bye(); assert.equal(start(tab()).dead, null, 'reported once'); D.clear();
+  const g = start(tab()); g.hide(true); t += 9e6; assert.equal(start(tab()).dead, null, 'asleep in the background');
 });
